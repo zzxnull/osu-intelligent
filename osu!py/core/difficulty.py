@@ -29,20 +29,40 @@ def calculate_difficulty(filename, circleRadius, speedModifier):
     with open(filename, "r") as file:
         for line in file:
             line = line.strip()
+
             if not line or line.startswith("#") or line.startswith(":"):
                 continue
 
             parts = line.split(",")
-            if len(parts) < 3:
-                continue
 
             try:
-                x = float(parts[0])
-                y = float(parts[1])
-                t = float(parts[2]) / speedModifier
-                notes.append((x, y, t))
-            except ValueError:
+                if parts[0] == "C" and len(parts) >= 4:
+                    # Circle: C,x,y,time,new_combo
+                    x = float(parts[1])
+                    y = float(parts[2])
+                    t = float(parts[3]) / speedModifier
+
+                    notes.append((x, y, t))
+
+                elif parts[0] == "S" and len(parts) >= 7:
+                    # Slider: S,x,y,start,end_x,end_y,end_time,new_combo
+                    x = float(parts[1])
+                    y = float(parts[2])
+                    start_time = float(parts[3]) / speedModifier
+
+                    end_x = float(parts[4])
+                    end_y = float(parts[5])
+                    end_time = float(parts[6]) / speedModifier
+
+                    # Slider head and endpoint both contribute to difficulty
+                    notes.append((x, y, start_time))
+                    notes.append((end_x, end_y, end_time))
+
+            except (ValueError, IndexError):
                 continue
+
+    # Ensure notes are processed chronologically
+    notes.sort(key=lambda note: note[2])
 
     if len(notes) < 2:
         return 0.0
@@ -121,8 +141,7 @@ def calculate_difficulty(filename, circleRadius, speedModifier):
     return STAR_MULTIPLIER * math.sqrt(difficulty)
 
 # cs is already implemented in difficulty
-def calculate_pp(game_state, difficulty, isPerfect): # isPerfect, for calculation max PP
-    difficulty = game_state.current_map_difficulty
+def calculate_pp(game_state, difficulty, isPerfect):
     length = len(game_state.objects)
     max_combo = game_state.max_combo
     od = game_state.current_map_OD

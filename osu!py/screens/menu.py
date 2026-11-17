@@ -57,7 +57,7 @@ def draw_menu(screen, renderer, game_state):
 
             map_name = beatmap["name"]
             if game_state.settings["show_rating"]:
-                difficulty = f"[{beatmap["difficulty"]:.2f}*]"
+                difficulty = f" - {beatmap["difficulty"]:.2f}*"
             else:
                 difficulty = ""
 

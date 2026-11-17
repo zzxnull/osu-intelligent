@@ -1,5 +1,7 @@
 from config.settings import DEFAULT_CS, DEFAULT_AR, DEFAULT_OD, COMBO_COLORS
 from core.difficulty import calculate_difficulty
+from dataclasses import dataclass, field
+from core.hit_objects import create_circle, create_slider
 
 def get_radius_from_cs(cs_value):
     return (54.4 - (4.48 * cs_value)) * 1.00041
@@ -36,6 +38,7 @@ def get_difficulty(filename, speed_modifier):
 
     return calculate_difficulty(filename, circle_radius, speed_modifier)
 
+# Load map and object, applies speed modifier
 def load_beatmap(filename, game_state):
     speedModifier = game_state.settings["speed_modifier"]
 
@@ -47,58 +50,112 @@ def load_beatmap(filename, game_state):
     combo_color_index = 0
     combo_number = 1
 
-    with open(filename, "r") as file:
-        file.seek(0)  # Reset cursor to beginning
-        for line in file:
+    with open(filename, "r", encoding="utf-8") as file:
+        for line_number, line in enumerate(file, start=1):
             line = line.strip()
+
             if not line or line.startswith("#"):
                 continue
 
-            if line.startswith(":"):
-                param, value = line.split(",")
-                value = float(value)
-                match param:
-                    case ":CS":
-                        game_state.current_map_CS = value
-                        circle_radius = get_radius_from_cs(value)
-                    case ":AR":
-                        game_state.current_map_AR = value
-                        approach_time = get_approach_time_from_ar(value, speedModifier) # Apply speed modifier
-                    case ":OD":
-                        game_state.current_map_OD = value
-                        hit_window = get_hit_window_from_od(value, speedModifier) # Apply speed modifier
-                continue
+            try:
+                # Metadata
+                if line.startswith(":"):
+                    param, value = line.split(",", 1)
+                    value = float(value)
 
-            parts = [p.strip() for p in line.split(",")]
-            x = float(parts[0])
-            y = float(parts[1])
-            time = float(parts[2]) / speedModifier # Apply speed modifier
-            
-            # Optional 4th parameter: if '1', 'True', or 'NC' is provided, start a new combo
-            is_new_combo = False
-            if len(parts) > 3:
-                is_new_combo = parts[3].lower() in ["1", "true", "nc", "yes"]
+                    match param:
+                        case ":CS":
+                            game_state.current_map_CS = value
+                            circle_radius = get_radius_from_cs(value)
 
-            # Handle combo transitions
-            if is_new_combo and len(map_objects) > 0:
-                combo_number = 1
-                combo_color_index = (combo_color_index + 1) % len(COMBO_COLORS)
-            elif len(map_objects) > 0:
-                combo_number += 1
-            else:
-                # First note of the map always starts at 1, color 0
-                combo_number = 1
-                combo_color_index = 0
+                        case ":AR":
+                            game_state.current_map_AR = value
+                            approach_time = get_approach_time_from_ar(
+                                value, speedModifier
+                            )
 
-            map_objects.append({
-                "x": x,
-                "y": y,
-                "time": time,
-                "hit": False,
-                "miss": False,
-                "combo_number": combo_number,
-                "color_index": combo_color_index
-            })
+                        case ":OD":
+                            game_state.current_map_OD = value
+                            hit_window = get_hit_window_from_od(
+                                value, speedModifier
+                            )
+
+                    continue
+
+                parts = [p.strip() for p in line.split(",")]
+
+                object_type = parts[0].upper()
+
+                if object_type == "C":
+                    parts = parts[1:]
+
+                # Circle
+                if object_type in ("C", ""):
+                    x = float(parts[0])
+                    y = float(parts[1])
+                    time = float(parts[2]) / speedModifier
+
+                    is_new_combo = (
+                        len(parts) > 3
+                        and parts[3].lower() in ["1", "true", "nc", "yes"]
+                    )
+
+                    end_x = end_y = end_time = None
+
+                # Slider
+                elif object_type == "S":
+                    x = float(parts[1])
+                    y = float(parts[2])
+                    time = float(parts[3]) / speedModifier
+
+                    end_x = float(parts[4])
+                    end_y = float(parts[5])
+                    end_time = float(parts[6]) / speedModifier
+
+                    if end_time <= time:
+                        raise ValueError("Slider end time must be after start time.")
+
+                    is_new_combo = (
+                        parts[7].lower() in ["1", "true", "nc", "yes"]
+                    )
+
+                else:
+                    raise ValueError(f"Unknown object type: {object_type}")
+
+                # Combo transitions (unchanged)
+                if is_new_combo and map_objects:
+                    combo_number = 1
+                    combo_color_index = (
+                        combo_color_index + 1
+                    ) % len(COMBO_COLORS)
+
+                elif map_objects:
+                    combo_number += 1
+
+                else:
+                    combo_number = 1
+                    combo_color_index = 0
+
+                # Create object
+                if object_type == "S":
+                    obj = create_slider(
+                        x, y, time,
+                        end_x, end_y, end_time,
+                        is_new_combo, combo_number, combo_color_index
+                    )
+
+                else:
+                    obj = create_circle(
+                        x, y, time,
+                        is_new_combo, combo_number, combo_color_index
+                    )
+
+                map_objects.append(obj)
+
+            except (ValueError, IndexError, TypeError) as error:
+                raise ValueError(
+                    f"Beatmap error on line {line_number}: {error}"
+                ) from error
 
     return {
         "objects": sorted(map_objects, key=lambda obj: obj["time"]),

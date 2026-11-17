@@ -2,7 +2,7 @@ import math
 import pygame
 from config.settings import WIDTH, HEIGHT, SCALE, BG, WHITE, YELLOW, GRAY, DARK_GRAY, COMBO_COLORS
 from graphics.cursor import draw_cursor
-from core.game import GameState
+from core.timing import slider_position
 
 def draw_follow_points(screen, obj_a, obj_b, current_time, approach_time):
     # Only draw follow points if both belong to the same combo sequence
@@ -20,6 +20,7 @@ def draw_follow_points(screen, obj_a, obj_b, current_time, approach_time):
         # Draw followpoints (circles of different combos will not have followpoints)
         pygame.draw.line(screen, DARK_GRAY, (x1, y1), (x2, y2), int(3 * SCALE))
 
+# Render circle functions
 def draw_circle(screen, renderer, obj, current_time, game_state):
     x = int(obj["x"])
     y = int(obj["y"])
@@ -76,6 +77,48 @@ def draw_circle(screen, renderer, obj, current_time, game_state):
             )
         )
 
+def draw_slider_ball(screen, obj, current_time, game_state):
+    if not obj.get("started", False):
+        return
+    
+    if not obj["time"] <= current_time <= obj["end_time"]:
+        return
+
+    x, y = slider_position(obj, current_time)
+
+    position = (int(x * SCALE), int(y * SCALE))
+    radius = int(game_state.circle_radius * SCALE)
+
+    color = COMBO_COLORS[obj["color_index"] % len(COMBO_COLORS)]
+
+    pygame.draw.circle(screen, WHITE, position, radius)
+    pygame.draw.circle(screen, color, position, max(1, radius - 3))
+
+# Render slider functions
+def draw_slider_track(screen, obj, game_state):
+    start = (int(obj["x"] * SCALE), int(obj["y"] * SCALE))
+    end = (int(obj["end_x"] * SCALE), int(obj["end_y"] * SCALE))
+
+    radius = int(game_state.circle_radius * SCALE)
+    color = COMBO_COLORS[obj["color_index"] % len(COMBO_COLORS)]
+
+    # Temporary transparent surface
+    overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+
+    # Track opacity: 0 = invisible, 255 = opaque
+    alpha = 100
+
+    # Outer border
+    pygame.draw.line(overlay, (*WHITE, alpha), start, end, radius * 2)
+    pygame.draw.circle(overlay, (*WHITE, alpha), start, radius)
+    pygame.draw.circle(overlay, (*WHITE, alpha), end, radius)
+
+    # Inner fill
+    pygame.draw.line(overlay, (*color, alpha), start, end, max(1, radius * 2 - 4))
+    pygame.draw.circle(overlay, (*color, alpha), start, max(1, radius - 2))
+    pygame.draw.circle(overlay, (*color, alpha), end, max(1, radius - 2))
+
+    screen.blit(overlay, (0, 0))
 # UR bar to show hit timings
 def draw_ur_bar(screen, renderer, game_state, current_real_ticks):
     # Bar configuration
@@ -138,32 +181,45 @@ def draw_gameplay(screen, renderer, game_state, current_time):
     if current_time < 0:
         countdown = math.ceil(-current_time / 1000)
         countdown_text = renderer.title_font.render(str(countdown), True, YELLOW)
-        screen.blit(countdown_text, (WIDTH // 2 - countdown_text.get_width() // 2, HEIGHT // 2))
+        screen.blit(
+            countdown_text,
+            (WIDTH // 2 - countdown_text.get_width() // 2,
+             HEIGHT // 2)
+        )
 
     pygame.draw.rect(screen, GRAY, (0, 0, WIDTH, HEIGHT), 3)
 
-    # Draw follow point lines between consecutive objects first so they sit underneath circles
-    if game_state.settings["follow_points"]:
-        for i in range(len(game_state.objects) - 1):
-            obj_a = game_state.objects[i]
-            obj_b = game_state.objects[i + 1]
-            if not obj_b["hit"] and not obj_b["miss"]:
-                draw_follow_points(screen, obj_a, obj_b, current_time, game_state.approach_time)
-
-    # Draw hit circles: later notes first, earlier notes last.
     visible_objects = [
         obj for obj in game_state.objects
         if not obj["hit"] and not obj["miss"]
     ]
-    visible_objects.sort(key=lambda obj: obj["time"], reverse=True)
+
+    # Draw follow points underneath the hit objects.
+    if game_state.settings["follow_points"]:
+        for i in range(len(game_state.objects) - 1):
+            obj_a = game_state.objects[i]
+            obj_b = game_state.objects[i + 1]
+
+            if not obj_b["hit"] and not obj_b["miss"]:
+                draw_follow_points(
+                    screen, obj_a, obj_b,
+                    current_time, game_state.approach_time
+                )
+
+    # Draw slider tracks first.
     for obj in visible_objects:
-        draw_circle(
-            screen,
-            renderer,
-            obj,
-            current_time,
-            game_state
-        )
+        if obj["type"] == "slider":
+            if current_time >= obj["time"] - game_state.approach_time:
+                draw_slider_track(screen, obj, game_state)
+
+    # Draw hit objects.
+    visible_objects.sort(key=lambda obj: obj["time"], reverse=True)
+
+    for obj in visible_objects:
+        draw_circle(screen, renderer, obj, current_time, game_state)
+
+        if obj["type"] == "slider":
+            draw_slider_ball(screen, obj, current_time, game_state)
 
     # HUD
     hud = [
@@ -177,15 +233,18 @@ def draw_gameplay(screen, renderer, game_state, current_time):
         rendered = renderer.font.render(text, True, WHITE)
         screen.blit(rendered, (15, 10 + i * 28))
 
-    map_text = renderer.small_font.render(game_state.current_map_name, True, GRAY)
+    map_text = renderer.small_font.render(
+        game_state.current_map_name, True, GRAY
+    )
     screen.blit(map_text, (WIDTH - map_text.get_width() - 15, 15))
 
     if game_state.paused:
         pause_text = renderer.title_font.render("PAUSED", True, YELLOW)
-        screen.blit(pause_text, (WIDTH // 2 - pause_text.get_width() // 2, HEIGHT // 2))
+        screen.blit(
+            pause_text,
+            (WIDTH // 2 - pause_text.get_width() // 2,
+             HEIGHT // 2)
+        )
 
-    # Draw the UR bar
     draw_ur_bar(screen, renderer, game_state, pygame.time.get_ticks())
-
-    # Draw the player's cursor
     draw_cursor(screen)

@@ -5,6 +5,7 @@ from config.settings import WIDTH, HEIGHT, FPS, SCALE, BEATMAP_FOLDER
 from core.game_state import GameState
 from core.beatmap import load_beatmap, get_difficulty
 from core.difficulty import calculate_pp
+from core.timing import slider_position
 from graphics.renderer import Renderer
 from screens.menu import draw_menu, MAX_VISIBLE_MAPS
 from screens.settings import draw_settings, SETTINGS_OPTIONS
@@ -169,7 +170,7 @@ class Game:
 
                     current_time = pygame.time.get_ticks() - self.game_state.start_time
 
-                    for obj in self.game_state.objects:
+                    for obj in self.game_state.objects or obj.get("started", False):
                         if obj["hit"] or obj["miss"]:
                             continue
 
@@ -178,7 +179,11 @@ class Game:
 
                         # Must be within the outermost hit window (Meh) and circle radius
                         if timing_error <= self.game_state.hit_window[2] and distance <= self.game_state.circle_radius:
-                            obj["hit"] = True
+                            if obj["type"] == "slider":
+                                obj["started"] = True
+                                obj["tracking"] = True
+                            else:
+                                obj["hit"] = True
 
                             great_window, ok_window, meh_window = self.game_state.hit_window
 
@@ -259,20 +264,82 @@ class Game:
                 self.load_beatmaps()
 
         elif self.game_state.state == "playing" and not self.game_state.paused:
+
+            # Update active sliders first
+            self.update_sliders(self.game_state, current_time)
+
+            # Automatic miss detection
             for obj in self.game_state.objects:
                 if obj["hit"] or obj["miss"]:
                     continue
-                if current_time > obj["time"] + self.game_state.hit_window[2]:
+
+                # Sliders get until their endpoint to complete.
+                deadline = (
+                    obj["end_time"] if obj["type"] == "slider"
+                    else obj["time"]
+                )
+
+                if current_time > deadline + self.game_state.hit_window[2]:
                     obj["miss"] = True
                     self.game_state.combo = 0
                     self.game_state.misses += 1
 
-            if all(obj["hit"] or obj["miss"] for obj in self.game_state.objects):
-                self.game_state.performance_points = calculate_pp(self.game_state, self.game_state.current_map_difficulty, False) # Calculate PP before showing the result screen
+            # Check whether the map is finished
+            if (
+                all(obj["hit"] or obj["miss"] for obj in self.game_state.objects)
+                and current_time >= max(
+                    (
+                        obj["end_time"] if obj["type"] == "slider" else obj["time"]
+                    )
+                    for obj in self.game_state.objects
+                ) + 500 # Delay time before result screen
+            ):
+                self.game_state.performance_points = calculate_pp(
+                    self.game_state,
+                    self.game_state.current_map_difficulty,
+                    False
+                )
                 self.game_state.state = "results"
 
         pygame.mouse.set_visible(self.game_state.state != "playing")
 
+    def update_sliders(self, game_state, current_time):
+        mouse_x, mouse_y = pygame.mouse.get_pos()
+        mouse_x /= SCALE
+        mouse_y /= SCALE
+
+        mouse_buttons = pygame.mouse.get_pressed()
+        keys = pygame.key.get_pressed()
+
+        holding = (
+            mouse_buttons[0]
+            or mouse_buttons[2]
+            or keys[pygame.K_z]
+            or keys[pygame.K_x]
+        )
+
+        for obj in game_state.objects:
+            if obj["type"] != "slider" or not obj.get("started", False):
+                continue
+
+            if obj["hit"] or obj["miss"]:
+                continue
+
+            ball_x, ball_y = slider_position(obj, current_time)
+            distance = math.hypot(mouse_x - ball_x, mouse_y - ball_y)
+
+            obj["tracking"] = (
+                holding
+                and distance <= game_state.circle_radius * 2.0
+            )
+
+            if current_time >= obj["end_time"]:
+                if obj["tracking"]:
+                    obj["hit"] = True
+                else:
+                    obj["miss"] = True
+                    game_state.misses += 1
+                    game_state.combo = 0
 
     def render(self, current_time):
         if self.game_state.state == "menu":
