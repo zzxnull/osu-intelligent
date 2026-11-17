@@ -1,0 +1,166 @@
+import math
+from config.settings import STAR_MULTIPLIER, SECTION_MS, PEAK_DECAY, MIN_DT, ANGLE_BONUS, AIM_SCALE, AIM_TAU, AIM_WEIGHT, SPEED_TAU, SPEED_FLOOR, SPEED_EXP, SPEED_SCALE, SPACING_BONUS, STREAM_DT, STREAM_BONUS, STREAM_CAP, SPEED_WEIGHT, SYNERGY
+
+def calculate_delta(previousNote, note):
+    dx = note[0] - previousNote[0]
+    dy = note[1] - previousNote[1]
+    dt = note[2] - previousNote[2]
+
+    return dx, dy, dt
+
+def _ema(strain, value, dt, tau):
+    """Time-aware exponential moving average (steady state == value)."""
+    alpha = 1.0 - math.exp(-dt / tau)
+    return strain + (value - strain) * alpha
+
+
+def _weighted_peaks(peaks):
+    """Sort section peaks descending and weight them, hardest sections count most."""
+    if not peaks:
+        return 0.0
+    peaks = sorted(peaks, reverse=True)
+    total = sum(p * (PEAK_DECAY ** i) for i, p in enumerate(peaks))
+    return total * (1.0 - PEAK_DECAY)  # normalize: sum of weights -> 1 for long maps
+
+
+def calculate_difficulty(filename, circleRadius, speedModifier):
+    notes = []
+
+    with open(filename, "r") as file:
+        for line in file:
+            line = line.strip()
+            if not line or line.startswith("#") or line.startswith(":"):
+                continue
+
+            parts = line.split(",")
+            if len(parts) < 3:
+                continue
+
+            try:
+                x = float(parts[0])
+                y = float(parts[1])
+                t = float(parts[2]) / speedModifier
+                notes.append((x, y, t))
+            except ValueError:
+                continue
+
+    if len(notes) < 2:
+        return 0.0
+
+    aim_strain = 0.0
+    speed_strain = 0.0
+    prev_vec = None
+
+    aim_peaks = {}    # section index -> peak aim strain
+    speed_peaks = {}  # section index -> peak speed strain
+
+    for i in range(1, len(notes)):
+        px, py, pt = notes[i - 1]
+        x, y, t = notes[i]
+
+        dx, dy = x - px, y - py
+        dt = t - pt
+        if dt <= 0:
+            continue
+
+        dt_eff = max(dt, MIN_DT)
+
+        raw_distance = math.hypot(dx, dy)
+        distance = max(raw_distance - 1.6 * circleRadius, 0.0)
+
+        # Spacing relative to circle size (0..1), so CS matters
+        spacing = min(distance / (3.0 * circleRadius), 1.0)
+
+        # ---------- Aim: velocity-based ----------
+        velocity = distance / dt_eff  # px/ms
+        aim_value = velocity * AIM_SCALE
+
+        # Direction change bonus (0 = straight line, 1 = full reversal)
+        if prev_vec is not None and raw_distance > 0:
+            pvx, pvy = prev_vec
+            pmag = math.hypot(pvx, pvy)
+            if pmag > 0:
+                cos_a = (pvx * dx + pvy * dy) / (pmag * raw_distance)
+                cos_a = max(-1.0, min(1.0, cos_a))
+                direction_change = (1.0 - cos_a) / 2.0
+                aim_value *= 1.0 + ANGLE_BONUS * direction_change * spacing
+        prev_vec = (dx, dy)
+
+        # ---------- Speed: superlinear rate above a floor, scaled by spacing ----------
+        rate = 1000.0 / dt_eff
+        speed_value = max(rate - SPEED_FLOOR, 0.0) ** SPEED_EXP * SPEED_SCALE
+        speed_value *= 1.0 + SPACING_BONUS * spacing
+
+        # Stream length bonus: sustained fast notes get harder the longer they go
+        if dt <= STREAM_DT:
+            stream_len += 1
+        else:
+            stream_len = 0
+        speed_value *= 1.0 + min(stream_len * STREAM_BONUS, STREAM_CAP)
+
+        # ---------- Strain accumulation ----------
+        aim_strain = _ema(aim_strain, aim_value, dt_eff, AIM_TAU)
+        speed_strain = _ema(speed_strain, speed_value, dt_eff, SPEED_TAU)
+
+        section = int(t // SECTION_MS)
+        aim_peaks[section] = max(aim_peaks.get(section, 0.0), aim_strain)
+        speed_peaks[section] = max(speed_peaks.get(section, 0.0), speed_strain)
+
+    if not aim_peaks:
+        return 0.0
+
+    aim_rating = _weighted_peaks(list(aim_peaks.values()))
+    speed_rating = _weighted_peaks(list(speed_peaks.values()))
+
+    difficulty = (
+        AIM_WEIGHT * aim_rating
+        + SPEED_WEIGHT * speed_rating
+        + SYNERGY * min(aim_rating, speed_rating)
+    )
+
+    return STAR_MULTIPLIER * math.sqrt(difficulty)
+
+# cs is already implemented in difficulty
+def calculate_pp(game_state, difficulty, isPerfect): # isPerfect, for calculation max PP
+    difficulty = game_state.current_map_difficulty
+    length = len(game_state.objects)
+    max_combo = game_state.max_combo
+    od = game_state.current_map_OD
+
+    if not isPerfect:
+        accuracy = game_state.accuracy / 100
+    else:
+        accuracy = 1
+
+    if length <= 0:
+        return 0.0
+
+    # Clamp inputs
+    accuracy = max(0.0, min(1.0, accuracy))
+
+    combo_ratio = max(
+        0.0,
+        min(1.0, max_combo / length)
+    )
+
+    # 1. Base difficulty
+    base = 12 * (difficulty ** 1.25)
+
+    # 2. Length bonus
+    length_bonus = (length / 100) ** 0.55
+
+    # 3. Accuracy exponent
+    accuracy_exponent = (
+        2.5
+        + 0.18 * od
+        + 0.35 * math.log1p(length / 100)
+    )
+
+    accuracy_multiplier = accuracy ** accuracy_exponent
+
+    # 4. Combo multiplier
+    combo_multiplier = combo_ratio ** 0.35
+
+    # Final PP
+    pp = base * length_bonus * accuracy_multiplier * combo_multiplier
+    return pp
