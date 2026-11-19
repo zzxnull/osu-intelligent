@@ -1,26 +1,35 @@
 from config.settings import DEFAULT_CS, DEFAULT_AR, DEFAULT_OD, COMBO_COLORS
 from core.difficulty import calculate_difficulty
-from dataclasses import dataclass, field
 from core.hit_objects import create_circle, create_slider
 
-def get_radius_from_cs(cs_value):
-    return (54.4 - (4.48 * cs_value)) * 1.00041
+def apply_difficulty_modifier(value, difficultyModifier):
+    if difficultyModifier == 1: # HR
+        value *= 1.4
+    elif difficultyModifier == -1: # EZ
+        value *= 0.5
+    return min(max(value, 0), 10)
 
-def get_approach_time_from_ar(ar_value, speedModifier):
+def get_radius_from_cs(cs_value, difficultyModifier):
+    cs_value = apply_difficulty_modifier(cs_value, difficultyModifier)
+    return 54.4 - (4.48 * cs_value)
+
+def get_approach_time_from_ar(ar_value, speedModifier, difficultyModifier):
+    ar_value = apply_difficulty_modifier(ar_value, difficultyModifier)
     if ar_value < 5:
         return (1200 + (120 * (5 - ar_value))) / speedModifier
     elif ar_value > 5:
         return (1200 - (150 * (ar_value - 5))) / speedModifier
     return 1200 / speedModifier
 
-def get_hit_window_from_od(od_value, speedModifier):
+def get_hit_window_from_od(od_value, speedModifier, difficultyModifier):
+    od_value = apply_difficulty_modifier(od_value, difficultyModifier)
     great = (79.5 - (6 * od_value)) / speedModifier
     ok = (139.5 - (8 * od_value)) / speedModifier
     meh = (199.5 - (10 * od_value)) / speedModifier
     return [great, ok, meh]
 
-def get_difficulty(filename, speed_modifier):
-    circle_radius = get_radius_from_cs(DEFAULT_CS)
+def get_difficulty(filename, speed_modifier, difficulty_modifier):
+    circle_radius = get_radius_from_cs(DEFAULT_CS, 0)
 
     with open(filename, "r") as file:
         for line in file:
@@ -34,17 +43,18 @@ def get_difficulty(filename, speed_modifier):
                 value = float(value)
 
                 if param == ":CS":
-                    circle_radius = get_radius_from_cs(value)
+                    circle_radius = get_radius_from_cs(value, difficulty_modifier)
 
     return calculate_difficulty(filename, circle_radius, speed_modifier)
 
 # Load map and object, applies speed modifier
 def load_beatmap(filename, game_state):
     speedModifier = game_state.settings["speed_modifier"]
+    difficultyModifier = game_state.settings["difficulty_modifier"]
 
-    circle_radius = get_radius_from_cs(DEFAULT_CS)
-    approach_time = get_approach_time_from_ar(DEFAULT_AR, speedModifier)
-    hit_window = get_hit_window_from_od(DEFAULT_OD, speedModifier)
+    circle_radius = get_radius_from_cs(DEFAULT_CS, 0)
+    approach_time = get_approach_time_from_ar(DEFAULT_AR, 1, 0)
+    hit_window = get_hit_window_from_od(DEFAULT_OD, 1, 0)
 
     map_objects = []
     combo_color_index = 0
@@ -66,19 +76,15 @@ def load_beatmap(filename, game_state):
                     match param:
                         case ":CS":
                             game_state.current_map_CS = value
-                            circle_radius = get_radius_from_cs(value)
+                            circle_radius = get_radius_from_cs(value, difficultyModifier)
 
                         case ":AR":
                             game_state.current_map_AR = value
-                            approach_time = get_approach_time_from_ar(
-                                value, speedModifier
-                            )
+                            approach_time = get_approach_time_from_ar(value, speedModifier, difficultyModifier)
 
                         case ":OD":
                             game_state.current_map_OD = value
-                            hit_window = get_hit_window_from_od(
-                                value, speedModifier
-                            )
+                            hit_window = get_hit_window_from_od(value, speedModifier, difficultyModifier)
 
                     continue
 

@@ -11,6 +11,8 @@ class GameState:
         # Settings
         self.settings = {
             "speed_modifier": 1,
+            "difficulty_modifier": 0,
+            "hidden_modifier": 0,
             "show_rating": True,
             "circle_numbers": True,
             "follow_points": True,
@@ -18,6 +20,7 @@ class GameState:
         }
         self.selected_setting = 0
         self.last_calculated_speed_modifier = None
+        self.last_calculated_difficulty_modifier = None
 
         # Gameplay stats & judgments
         self.score = 0

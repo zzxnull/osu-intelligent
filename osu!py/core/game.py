@@ -49,7 +49,7 @@ class Game:
         self.game_state.beatmaps = []
 
         for filename in BEATMAP_FOLDER.glob("*.txt"):
-            difficulty = get_difficulty(filename, self.game_state.settings["speed_modifier"])
+            difficulty = get_difficulty(filename, self.game_state.settings["speed_modifier"], self.game_state.settings["difficulty_modifier"])
 
             self.game_state.beatmaps.append({
                 "file": filename,
@@ -60,15 +60,27 @@ class Game:
         self.game_state.beatmaps = sorted(self.game_state.beatmaps, key=lambda x: x['difficulty'])
 
     def update_beatmap_difficulties(self):
-        current_modifier = self.game_state.settings["speed_modifier"]
+        current_speed_modifier = self.game_state.settings["speed_modifier"]
+        current_difficulty_modifier = self.game_state.settings["difficulty_modifier"]
+
+        print(f"current speed: {current_speed_modifier}")
+        print(f"current diff: {current_difficulty_modifier}")
+        print(f"saved speed: {self.game_state.last_calculated_speed_modifier}")
+        print(f"saved diff: {self.game_state.last_calculated_difficulty_modifier}")
+        print("------------------------------------------------")
 
         # If there is no change, do nothing
-        if current_modifier == self.game_state.last_calculated_speed_modifier:
+        if (current_speed_modifier == self.game_state.last_calculated_speed_modifier and
+            current_difficulty_modifier == self.game_state.last_calculated_difficulty_modifier):
+            
+            print("no change\n")
+            
             return
 
         for beatmap in self.game_state.beatmaps:
-            beatmap["difficulty"] = get_difficulty(beatmap["file"], current_modifier)
-        self.game_state.last_calculated_speed_modifier = current_modifier
+            beatmap["difficulty"] = get_difficulty(beatmap["file"], current_speed_modifier, current_difficulty_modifier)
+        self.game_state.last_calculated_speed_modifier = current_speed_modifier
+        self.game_state.last_calculated_difficulty_modifier = current_difficulty_modifier
 
     def handle_events(self):
         for event in pygame.event.get():

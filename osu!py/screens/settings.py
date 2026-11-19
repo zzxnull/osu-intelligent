@@ -4,6 +4,8 @@ from config.settings import (WIDTH, BG, WHITE, YELLOW, GRAY, DARK_GRAY)
 
 SETTINGS_OPTIONS = [
     ("Play Speed Modifier", "speed_modifier", 0.50, 2.00, 0.10),
+    ("Difficulty Modifier", "difficulty_modifier", -1, 1, 1), # -1 -> EZ, 0 -> NM, 1 -> HR
+    ("Hidden Modifier", "hidden_modifier", 0, 1, 1), # HD, not a bool :D
     ("Show Star Rating", "show_rating", None, None, None),
     ("Circle Numbers", "circle_numbers", None, None, None),
     ("Follow Points", "follow_points", None, None, None),
@@ -45,7 +47,7 @@ def draw_settings(screen, renderer, game_state):
     for i, (name, key, minimum, maximum, step) in enumerate(
         SETTINGS_OPTIONS
     ):
-        y = 145 + i * 48
+        y = 145 + i * 36
 
         # Highlight selected setting
         if i == selected:
@@ -64,10 +66,29 @@ def draw_settings(screen, renderer, game_state):
         screen.blit(label, (125, y + 7))
 
         # Setting value
-        if key == "pre_song_delay":
-            value = f"{game_state.settings[key] / 1000}s" # Milliseconds => seconds
-        elif key == "speed_modifier":
+        if key == "speed_modifier":
             value = f"{game_state.settings[key]:.2f}x" # Force two decimal points and add 'x'. 0.80x
+
+        # Mods
+        elif key == "difficulty_modifier":
+            value = game_state.settings[key]
+            options = ["EZ", "None", "HR"]
+            value = " / ".join(
+                f"> {option} <" if i == value + 1 else option
+                for i, option in enumerate(options)
+            )
+
+        elif key == "hidden_modifier":
+            value = game_state.settings[key]
+            options = ["None", "HD"]
+            value = " / ".join(
+                f"> {option} <" if i == value else option
+                for i, option in enumerate(options)
+            )
+        
+        elif key == "pre_song_delay":
+            value = f"{game_state.settings[key] / 1000}s" # Milliseconds => seconds
+        
         else:
             value = game_state.settings[key]
 
@@ -78,12 +99,12 @@ def draw_settings(screen, renderer, game_state):
 
         # Value display
         value_surface = renderer.font.render(
-            f"<  {value_text}  >", True, color
+            f"{value_text}", True, color
         )
 
         screen.blit(
             value_surface,
-            (590 - value_surface.get_width() // 2, y + 7)
+            (650 - value_surface.get_width(), y + 7)
         )
 
     # Controls

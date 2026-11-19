@@ -67,6 +67,8 @@ def calculate_difficulty(filename, circleRadius, speedModifier):
     if len(notes) < 2:
         return 0.0
 
+    stream_len = 0
+
     aim_strain = 0.0
     speed_strain = 0.0
     prev_vec = None
