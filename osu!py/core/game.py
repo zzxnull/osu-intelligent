@@ -56,7 +56,6 @@ class Game:
 
         # The input backend is deliberately a setting so an AI/controller can
         # call aim() and click() without generating OS or pygame input events.
-        self.game_state.settings.setdefault("gameplay_input", "human")
 
         if settings_name:
             self.load_visual_settings(settings_name)
@@ -301,8 +300,8 @@ class Game:
         return False
 
     def _poll_human_gameplay_input(self):
-        """Read pygame controls only when gameplay_input is 'human'."""
-        if self.game_state.settings.get("gameplay_input", "human") != "human":
+        """Read pygame controls only when human_input is 'human'."""
+        if self.game_state.settings["human_input"] != False:
             return
 
         mouse_x, mouse_y = pygame.mouse.get_pos()
@@ -469,7 +468,8 @@ class Game:
     def start_playlist_map(self, index):
         """Load a playlist entry directly, without showing the menu."""
         if index < 0 or index >= len(self.playlist_entries):
-            self._finish_playlist()
+            # self._finish_playlist()
+            self.start_playlist_map(0)
             return
 
         entry = self.playlist_entries[index]
@@ -579,7 +579,9 @@ class Game:
                 self.load_beatmaps()
 
         elif self.game_state.state == "playing" and not self.game_state.paused:
-            self._poll_human_gameplay_input()
+            if self.game_state.settings["human_input"] == True:
+                self._poll_human_gameplay_input()
+                
             self.update_sliders(current_time)
 
             for obj in self.game_state.objects:

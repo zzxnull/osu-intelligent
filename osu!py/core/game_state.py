@@ -22,7 +22,8 @@ class GameState:
             "circle_color": True,
             "circle_numbers": True,
             "follow_points": True,
-            "pre_song_delay": 1000 # 1 second
+            "pre_song_delay": 1000, # 1 second
+            "human_input": True
         }
         self.selected_setting = 0
         self.last_calculated_speed_modifier = None

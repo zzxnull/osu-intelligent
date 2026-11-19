@@ -9,7 +9,8 @@ SETTINGS_OPTIONS = [
     ("Circle Color", "circle_color", None, None, None),
     ("Circle Numbers", "circle_numbers", None, None, None),
     ("Follow Points", "follow_points", None, None, None),
-    ("Pre-Song Delay", "pre_song_delay", 0, 5000, 500)
+    ("Pre-Song Delay", "pre_song_delay", 0, 5000, 500),
+    ("Use human inputs", "human_input", None, None, None)
 ]
 
 

@@ -3,6 +3,7 @@
 
     "settings": {
         "show_rating": true,
+        "circle_color": false,
         "circle_numbers": false,
         "follow_points": false,
         "pre_song_delay": 200

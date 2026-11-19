@@ -306,4 +306,6 @@ def draw_gameplay(screen, renderer, game_state, current_time):
         )
 
     draw_ur_bar(screen, renderer, game_state, pygame.time.get_ticks())
-    draw_cursor(screen)
+    
+    if game_state.settings["human_input"] == True:
+        draw_cursor(screen)
