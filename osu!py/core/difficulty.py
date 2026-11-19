@@ -1,5 +1,13 @@
 import math
-from config.settings import STAR_MULTIPLIER, SECTION_MS, PEAK_DECAY, MIN_DT, ANGLE_BONUS, AIM_SCALE, AIM_TAU, AIM_WEIGHT, SPEED_TAU, SPEED_FLOOR, SPEED_EXP, SPEED_SCALE, SPACING_BONUS, STREAM_DT, STREAM_BONUS, STREAM_CAP, SPEED_WEIGHT, SYNERGY
+
+from config.settings import STAR_MULTIPLIER, HIDDEN_MULTIPLIER
+from config.settings import SECTION_MS, PEAK_DECAY, MIN_DT
+from config.settings import PRECISION_SIZE, PRECISION_GAMMA
+from config.settings import ANGLE_TOLERANCE, ANGLE_BONUS
+from config.settings import AIM_SCALE, AIM_TAU, AIM_WEIGHT
+from config.settings import SPEED_TAU, SPEED_FLOOR, SPEED_EXP, SPEED_SCALE
+from config.settings import SPACING_BONUS, STREAM_DT, STREAM_BONUS, STREAM_CAP, SPEED_WEIGHT
+from config.settings import SYNERGY
 
 def calculate_delta(previousNote, note):
     dx = note[0] - previousNote[0]
@@ -23,7 +31,7 @@ def _weighted_peaks(peaks):
     return total * (1.0 - PEAK_DECAY)  # normalize: sum of weights -> 1 for long maps
 
 
-def calculate_difficulty(filename, circleRadius, speedModifier):
+def calculate_difficulty(filename, circleRadius, speedModifier, hiddenModifier):
     notes = []
 
     with open(filename, "r") as file:
@@ -67,6 +75,8 @@ def calculate_difficulty(filename, circleRadius, speedModifier):
     if len(notes) < 2:
         return 0.0
 
+    # ---------- Aim: Set precision ----------
+    precision_multiplier = (PRECISION_SIZE ** 2 / circleRadius ** 2) ** PRECISION_GAMMA
     stream_len = 0
 
     aim_strain = 0.0
@@ -95,7 +105,7 @@ def calculate_difficulty(filename, circleRadius, speedModifier):
 
         # ---------- Aim: velocity-based ----------
         velocity = distance / dt_eff  # px/ms
-        aim_value = velocity * AIM_SCALE
+        aim_value = velocity * AIM_SCALE * precision_multiplier
 
         # Direction change bonus (0 = straight line, 1 = full reversal)
         if prev_vec is not None and raw_distance > 0:
@@ -104,8 +114,10 @@ def calculate_difficulty(filename, circleRadius, speedModifier):
             if pmag > 0:
                 cos_a = (pvx * dx + pvy * dy) / (pmag * raw_distance)
                 cos_a = max(-1.0, min(1.0, cos_a))
-                direction_change = (1.0 - cos_a) / 2.0
-                aim_value *= 1.0 + ANGLE_BONUS * direction_change * spacing
+                # Maximum bonus at 90 degrees
+                angle = math.degrees(math.acos(cos_a))
+                angle_difficulty = math.exp(-((angle - 90) / ANGLE_TOLERANCE) ** 2)
+                aim_value *= 1.0 + ANGLE_BONUS * angle_difficulty * spacing
         prev_vec = (dx, dy)
 
         # ---------- Speed: superlinear rate above a floor, scaled by spacing ----------
@@ -140,7 +152,10 @@ def calculate_difficulty(filename, circleRadius, speedModifier):
         + SYNERGY * min(aim_rating, speed_rating)
     )
 
-    return STAR_MULTIPLIER * math.sqrt(difficulty)
+    multiplier = STAR_MULTIPLIER
+    if hiddenModifier: multiplier *= HIDDEN_MULTIPLIER
+
+    return multiplier * math.sqrt(difficulty)
 
 # cs is already implemented in difficulty
 def calculate_pp(game_state, difficulty, isPerfect):

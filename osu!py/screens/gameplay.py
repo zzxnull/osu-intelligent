@@ -32,35 +32,56 @@ def draw_circle(screen, renderer, obj, current_time, game_state):
     progress = 1 - max(0, remaining) / game_state.approach_time
     approach_radius = game_state.circle_radius * (1 + 2 * (1 - progress))
 
+    # Hidden modifier
+    hidden = game_state.settings["hidden_modifier"]
+    
+    if hidden:
+        if progress < 0.4:
+            # Fade in: 0% -> 100%
+            opacity = progress / 0.4
+        elif progress < 0.7:
+            # Fade out: 100% -> 0%
+            opacity = 1.0 - (progress - 0.4) / 0.3
+        else:
+            # Completely invisible
+            opacity = 0.0
+        alpha = int(opacity * 255)
+    else:
+        alpha = 255
+
     # Get combo color
     base_color = COMBO_COLORS[obj["color_index"] % len(COMBO_COLORS)]
 
+    # Transparent drawing surface
+    overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+
     # Approach circle
-    pygame.draw.circle(
-        screen, base_color,
-        (int(x * SCALE), int(y * SCALE)),
-        int(approach_radius * SCALE), 3
-    )
+    if not hidden:
+        pygame.draw.circle(
+            overlay, (*base_color, alpha),
+            (int(x * SCALE), int(y * SCALE)),
+            int(approach_radius * SCALE), 3
+        )
 
     # Outer border
     pygame.draw.circle(
-        screen, WHITE,
+        overlay, (*WHITE, alpha),
         (int(x * SCALE), int(y * SCALE)),
         int(game_state.circle_radius * SCALE + 2), 2
     )
 
     # Inner filled circle
     pygame.draw.circle(
-        screen, base_color,
+        overlay, (*base_color, alpha),
         (int(x * SCALE), int(y * SCALE)),
         int(game_state.circle_radius * SCALE)
     )
 
-    # Dynamic circle number scaling based on circle_radius
+    # Circle number
     if game_state.settings["circle_numbers"]:
         number_text = renderer.font.render(str(obj["combo_number"]), True, WHITE)
-        target_size = int(game_state.circle_radius * SCALE * 0.4)  # Scales proportionally to circle size
-        
+        target_size = int(game_state.circle_radius * SCALE * 0.4)
+
         if number_text.get_width() > 0:
             aspect = number_text.get_height() / number_text.get_width()
             new_w = max(12, int(target_size))
@@ -69,13 +90,17 @@ def draw_circle(screen, renderer, obj, current_time, game_state):
         else:
             scaled_number = number_text
 
-        screen.blit(
+        scaled_number.set_alpha(alpha)
+
+        overlay.blit(
             scaled_number,
             (
                 int(x * SCALE) - scaled_number.get_width() // 2,
                 int(y * SCALE) - scaled_number.get_height() // 2
             )
         )
+
+    screen.blit(overlay, (0, 0))
 
 def draw_slider_ball(screen, obj, current_time, game_state):
     if not obj.get("started", False):
@@ -95,7 +120,7 @@ def draw_slider_ball(screen, obj, current_time, game_state):
     pygame.draw.circle(screen, color, position, max(1, radius - 3))
 
 # Render slider functions
-def draw_slider_track(screen, obj, game_state):
+def draw_slider_track(screen, obj, game_state, current_time):
     start = (int(obj["x"] * SCALE), int(obj["y"] * SCALE))
     end = (int(obj["end_x"] * SCALE), int(obj["end_y"] * SCALE))
 
@@ -106,7 +131,23 @@ def draw_slider_track(screen, obj, game_state):
     overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
 
     # Track opacity: 0 = invisible, 255 = opaque
-    alpha = 100
+    hidden = game_state.settings["hidden_modifier"]
+
+    if hidden:
+        remaining = obj["time"] - current_time
+        progress = 1 - max(0, remaining) / game_state.approach_time
+        if progress < 0.4:
+            # Fade in: 0% -> 100%
+            opacity = progress / 0.4
+        elif progress < 0.7:
+            # Fade out: 100% -> 0%
+            opacity = 1.0 - (progress - 0.4) / 0.3
+        else:
+            # Completely invisible
+            opacity = 0.0
+        alpha = int(opacity * 255)
+    else:
+        alpha = 100
 
     # Outer border
     pygame.draw.line(overlay, (*WHITE, alpha), start, end, radius * 2)
@@ -210,7 +251,7 @@ def draw_gameplay(screen, renderer, game_state, current_time):
     for obj in visible_objects:
         if obj["type"] == "slider":
             if current_time >= obj["time"] - game_state.approach_time:
-                draw_slider_track(screen, obj, game_state)
+                draw_slider_track(screen, obj, game_state, current_time)
 
     # Draw hit objects.
     visible_objects.sort(key=lambda obj: obj["time"], reverse=True)

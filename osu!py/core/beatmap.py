@@ -28,7 +28,7 @@ def get_hit_window_from_od(od_value, speedModifier, difficultyModifier):
     meh = (199.5 - (10 * od_value)) / speedModifier
     return [great, ok, meh]
 
-def get_difficulty(filename, speed_modifier, difficulty_modifier):
+def get_difficulty(filename, speed_modifier, difficulty_modifier, hidden_modifier):
     circle_radius = get_radius_from_cs(DEFAULT_CS, 0)
 
     with open(filename, "r") as file:
@@ -45,7 +45,7 @@ def get_difficulty(filename, speed_modifier, difficulty_modifier):
                 if param == ":CS":
                     circle_radius = get_radius_from_cs(value, difficulty_modifier)
 
-    return calculate_difficulty(filename, circle_radius, speed_modifier)
+    return calculate_difficulty(filename, circle_radius, speed_modifier, hidden_modifier)
 
 # Load map and object, applies speed modifier
 def load_beatmap(filename, game_state):
