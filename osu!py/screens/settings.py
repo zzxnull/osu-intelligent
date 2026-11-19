@@ -1,5 +1,4 @@
 import pygame
-
 from config.settings import (WIDTH, BG, WHITE, YELLOW, GRAY, DARK_GRAY)
 
 SETTINGS_OPTIONS = [
@@ -7,6 +6,7 @@ SETTINGS_OPTIONS = [
     ("Difficulty Modifier", "difficulty_modifier", -1, 1, 1), # -1 -> EZ, 0 -> NM, 1 -> HR
     ("Hidden Modifier", "hidden_modifier", 0, 1, 1), # HD, not a bool :D
     ("Show Star Rating", "show_rating", None, None, None),
+    ("Circle Color", "circle_color", None, None, None),
     ("Circle Numbers", "circle_numbers", None, None, None),
     ("Follow Points", "follow_points", None, None, None),
     ("Pre-Song Delay", "pre_song_delay", 0, 5000, 500)

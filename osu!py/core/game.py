@@ -1,6 +1,10 @@
+import json
 import math
 import sys
+from pathlib import Path
+
 import pygame
+
 from config.settings import WIDTH, HEIGHT, FPS, SCALE, BEATMAP_FOLDER
 from core.game_state import GameState
 from core.beatmap import load_beatmap, get_difficulty
@@ -12,43 +16,162 @@ from screens.settings import draw_settings, SETTINGS_OPTIONS
 from screens.gameplay import draw_gameplay
 from screens.results import draw_results
 
+
+PLAYLIST_DIR = Path("config/playlists")
+SETTINGS_DIR = Path("config/settings_presets")
+
+
+def load_json_config(directory, name):
+    """Load config/<directory>/<name>.json."""
+    path = Path(directory) / f"{name}.json"
+    if not path.is_file():
+        raise FileNotFoundError(f"Configuration file not found: {path}")
+
+    with path.open("r", encoding="utf-8") as file:
+        return json.load(file)
+
+
 class Game:
-    def __init__(self):
+    def __init__(self, playlist_name=None, settings_name=None):
         pygame.init()
         self.screen = pygame.display.set_mode((WIDTH, HEIGHT))
         pygame.display.set_caption("Python osu! Prototype")
         self.clock = pygame.time.Clock()
-        
+
         self.renderer = Renderer()
         self.game_state = GameState()
         self.running = True
 
+        # Logical input state. Coordinates are in beatmap/game coordinates,
+        # not scaled display coordinates.
+        self.input_x = WIDTH / (2 * SCALE)
+        self.input_y = HEIGHT / (2 * SCALE)
+        self.input_held = False
+
+        # Playlist state. None means normal menu/free-select mode.
+        self.playlist_name = None
+        self.playlist_entries = []
+        self.playlist_index = -1
+        self.playlist_active = False
+
+        # The input backend is deliberately a setting so an AI/controller can
+        # call aim() and click() without generating OS or pygame input events.
+        self.game_state.settings.setdefault("gameplay_input", "human")
+
+        if settings_name:
+            self.load_visual_settings(settings_name)
+
+        if playlist_name:
+            self.load_playlist(playlist_name)
+            if self.playlist_entries:
+                self.start_playlist_map(0)
+            else:
+                print(f"Playlist '{playlist_name}' contains no maps.")
+
+    # ------------------------------------------------------------------
+    # Configuration
+    # ------------------------------------------------------------------
+
+    def load_visual_settings(self, name):
+        data = load_json_config(SETTINGS_DIR, name)
+        settings = data.get("settings", {})
+        if not isinstance(settings, dict):
+            raise ValueError(f"Settings in '{name}' must be a JSON object.")
+
+        # Settings files contain global presentation/game UI settings.
+        # Per-map modifiers remain controlled by the playlist entries.
+        self.game_state.settings.update(settings)
+
+    def resolve_map_path(self, filename):
+        path = Path(filename)
+        if path.is_absolute():
+            return path
+
+        # Prefer a path relative to the project root if it exists; otherwise
+        # interpret the entry relative to BEATMAP_FOLDER.
+        if path.is_file():
+            return path
+
+        return Path(BEATMAP_FOLDER) / path
+
+    def load_playlist(self, name):
+        data = load_json_config(PLAYLIST_DIR, name)
+        entries = data.get("maps", [])
+
+        if not isinstance(entries, list):
+            raise ValueError(f"'maps' in playlist '{name}' must be a list.")
+
+        validated = []
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, dict) or not entry.get("file"):
+                raise ValueError(
+                    f"Playlist '{name}', map entry {index + 1} needs a 'file'."
+                )
+
+            validated.append({
+                "file": self.resolve_map_path(entry["file"]),
+                "speed_modifier": float(entry.get(
+                    "speed_modifier",
+                    self.game_state.settings.get("speed_modifier", 1.0)
+                )),
+                "difficulty_modifier": float(entry.get(
+                    "difficulty_modifier",
+                    self.game_state.settings.get("difficulty_modifier", 0)
+                )),
+                "hidden_modifier": int(entry.get(
+                    "hidden_modifier",
+                    self.game_state.settings.get("hidden_modifier", 0)
+                )),
+            })
+
+        self.playlist_name = data.get("name", name)
+        self.playlist_entries = validated
+        self.playlist_index = -1
+        self.playlist_active = True
+
+        # Playlist mode starts directly in gameplay and never exposes the
+        # free-select menu between playlist maps.
+        self.game_state.beatmaps = []
+
+    def apply_map_modifiers(self, entry):
+        settings = self.game_state.settings
+        settings["speed_modifier"] = entry["speed_modifier"]
+        settings["difficulty_modifier"] = entry["difficulty_modifier"]
+        settings["hidden_modifier"] = entry["hidden_modifier"]
+
+    # ------------------------------------------------------------------
+    # Main loop
+    # ------------------------------------------------------------------
+
     def run(self):
         while self.running:
             self.clock.tick(FPS)
-
-            # 1. Handle inputs first (so resets like K_r happen immediately)
             self.handle_events()
 
-            # 2. Calculate current_time AFTER inputs are processed
-            current_time = 0
-            if self.game_state.state == "playing":
-                if self.game_state.paused:
-                    current_time = self.game_state.pause_time
-                else:
-                    current_time = pygame.time.get_ticks() - self.game_state.start_time
-
-            # 3. Update and render using the fresh, accurate time
+            current_time = self.get_current_time()
             self.update(current_time)
             self.render(current_time)
 
         pygame.quit()
         sys.exit()
 
+    def get_current_time(self):
+        if self.game_state.state != "playing":
+            return 0
+
+        if self.game_state.paused:
+            return self.game_state.pause_time
+
+        return pygame.time.get_ticks() - self.game_state.start_time
+
+    # ------------------------------------------------------------------
+    # Beatmap list / free-select mode
+    # ------------------------------------------------------------------
+
     def load_beatmaps(self):
         self.game_state.beatmaps = []
 
-        for filename in BEATMAP_FOLDER.glob("*.txt"):
+        for filename in Path(BEATMAP_FOLDER).glob("*.txt"):
             difficulty = get_difficulty(
                 filename,
                 self.game_state.settings["speed_modifier"],
@@ -61,49 +184,164 @@ class Game:
                 "name": filename.stem,
                 "difficulty": difficulty
             })
-        # Sort maps by difficulty, for the time being
-        self.game_state.beatmaps = sorted(self.game_state.beatmaps, key=lambda x: x['difficulty'])
+
+        self.game_state.beatmaps.sort(key=lambda item: item["difficulty"])
 
     def update_beatmap_difficulties(self):
-        current_speed_modifier = self.game_state.settings["speed_modifier"]
-        current_difficulty_modifier = self.game_state.settings["difficulty_modifier"]
-        current_hidden_modifier = self.game_state.settings["hidden_modifier"]
+        settings = self.game_state.settings
+        speed = settings["speed_modifier"]
+        difficulty_modifier = settings["difficulty_modifier"]
+        hidden = settings["hidden_modifier"]
 
-        # If there is no change, do nothing
-        if (current_speed_modifier == self.game_state.last_calculated_speed_modifier and
-            current_difficulty_modifier == self.game_state.last_calculated_difficulty_modifier and
-            current_hidden_modifier == self.game_state.last_calculated_hidden_modifier):
+        if (
+            speed == self.game_state.last_calculated_speed_modifier
+            and difficulty_modifier == self.game_state.last_calculated_difficulty_modifier
+            and hidden == self.game_state.last_calculated_hidden_modifier
+        ):
             return
 
         for beatmap in self.game_state.beatmaps:
             beatmap["difficulty"] = get_difficulty(
-                beatmap["file"],
-                current_speed_modifier,
-                current_difficulty_modifier,
-                current_hidden_modifier
+                beatmap["file"], speed, difficulty_modifier, hidden
             )
-        self.game_state.last_calculated_speed_modifier = current_speed_modifier
-        self.game_state.last_calculated_difficulty_modifier = current_difficulty_modifier
-        self.game_state.last_calculated_hidden_modifier = current_hidden_modifier
-        # Sort maps by difficulty
-        self.game_state.beatmaps = sorted(self.game_state.beatmaps, key=lambda x: x['difficulty'])
+
+        self.game_state.last_calculated_speed_modifier = speed
+        self.game_state.last_calculated_difficulty_modifier = difficulty_modifier
+        self.game_state.last_calculated_hidden_modifier = hidden
+        self.game_state.beatmaps.sort(key=lambda item: item["difficulty"])
+
+    # ------------------------------------------------------------------
+    # Reusable gameplay input API
+    # ------------------------------------------------------------------
+
+    def aim(self, x, y):
+        """
+        Move the logical cursor.
+
+        x and y are in unscaled beatmap coordinates. An AI can call:
+            game.aim(target_x, target_y)
+        """
+        self.input_x = float(x)
+        self.input_y = float(y)
+
+    def click(self, pressed=True, current_time=None):
+        """
+        Set the logical click/hold state.
+
+        A rising edge (False -> True) attempts a hit.
+        Keep pressed=True while following a slider, then call click(False).
+
+        current_time is song time in milliseconds. If omitted, the game's
+        current song time is used.
+        """
+        pressed = bool(pressed)
+        was_held = self.input_held
+        self.input_held = pressed
+
+        if not pressed or was_held:
+            return False
+
+        if self.game_state.state != "playing" or self.game_state.paused:
+            return False
+
+        if current_time is None:
+            current_time = self.get_current_time()
+
+        return self._register_hit(
+            self.input_x, self.input_y, float(current_time)
+        )
+
+    def _register_hit(self, x, y, current_time):
+        """Shared hit judgement used by both human and external inputs."""
+        state = self.game_state
+
+        for obj in state.objects:
+            if obj["hit"] or obj["miss"]:
+                continue
+
+            # A slider head can only be started once.
+            if obj["type"] == "slider" and obj.get("started", False):
+                continue
+
+            timing_error = abs(current_time - obj["time"])
+            distance = math.hypot(x - obj["x"], y - obj["y"])
+
+            if (
+                timing_error > state.hit_window[2]
+                or distance > state.circle_radius
+            ):
+                continue
+
+            if obj["type"] == "slider":
+                obj["started"] = True
+                obj["tracking"] = True
+            else:
+                obj["hit"] = True
+
+            great_window, ok_window, _meh_window = state.hit_window
+            signed_error = current_time - obj["time"]
+            state.hit_errors.append((signed_error, pygame.time.get_ticks()))
+
+            if timing_error <= great_window:
+                base_points = 300
+                state.count_300 += 1
+            elif timing_error <= ok_window:
+                base_points = 100
+                state.count_100 += 1
+            else:
+                base_points = 50
+                state.count_50 += 1
+
+            combo_multiplier = 1.0 + state.combo
+            state.score += int(base_points * combo_multiplier)
+            state.combo += 1
+            state.max_combo = max(state.max_combo, state.combo)
+            return True
+
+        return False
+
+    def _poll_human_gameplay_input(self):
+        """Read pygame controls only when gameplay_input is 'human'."""
+        if self.game_state.settings.get("gameplay_input", "human") != "human":
+            return
+
+        mouse_x, mouse_y = pygame.mouse.get_pos()
+        self.aim(mouse_x / SCALE, mouse_y / SCALE)
+
+        mouse_buttons = pygame.mouse.get_pressed()
+        keys = pygame.key.get_pressed()
+
+        held = (
+            mouse_buttons[0]
+            or mouse_buttons[2]
+            or keys[pygame.K_z]
+            or keys[pygame.K_x]
+        )
+
+        self.click(held)
+
+    # ------------------------------------------------------------------
+    # Events
+    # ------------------------------------------------------------------
 
     def handle_events(self):
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 self.running = False
+                continue
 
-            # Key down events
             if event.type == pygame.KEYDOWN:
                 if self.game_state.state == "menu":
                     if event.key == pygame.K_ESCAPE:
                         self.running = False
-                    elif event.key == pygame.K_UP:
-                        if self.game_state.beatmaps:
-                            self.game_state.selected_map = (self.game_state.selected_map - 1) % len(self.game_state.beatmaps)
-                    elif event.key == pygame.K_DOWN:
-                        if self.game_state.beatmaps:
-                            self.game_state.selected_map = (self.game_state.selected_map + 1) % len(self.game_state.beatmaps)
+                    elif event.key == pygame.K_UP and self.game_state.beatmaps:
+                        self.game_state.selected_map = (
+                            self.game_state.selected_map - 1
+                        ) % len(self.game_state.beatmaps)
+                    elif event.key == pygame.K_DOWN and self.game_state.beatmaps:
+                        self.game_state.selected_map = (
+                            self.game_state.selected_map + 1
+                        ) % len(self.game_state.beatmaps)
                     elif event.key == pygame.K_RETURN:
                         self.start_game()
                     elif event.key == pygame.K_TAB:
@@ -112,186 +350,242 @@ class Game:
                     if self.game_state.beatmaps:
                         if self.game_state.selected_map < self.game_state.scroll_offset:
                             self.game_state.scroll_offset = self.game_state.selected_map
-                        elif self.game_state.selected_map >= self.game_state.scroll_offset + MAX_VISIBLE_MAPS:
-                            self.game_state.scroll_offset = self.game_state.selected_map - MAX_VISIBLE_MAPS + 1
+                        elif self.game_state.selected_map >= (
+                            self.game_state.scroll_offset + MAX_VISIBLE_MAPS
+                        ):
+                            self.game_state.scroll_offset = (
+                                self.game_state.selected_map - MAX_VISIBLE_MAPS + 1
+                            )
 
                 elif self.game_state.state == "settings":
                     if event.key == pygame.K_UP:
-                        self.game_state.selected_setting = (self.game_state.selected_setting - 1) % len(SETTINGS_OPTIONS)
+                        self.game_state.selected_setting = (
+                            self.game_state.selected_setting - 1
+                        ) % len(SETTINGS_OPTIONS)
                     elif event.key == pygame.K_DOWN:
-                        self.game_state.selected_setting = (self.game_state.selected_setting + 1) % len(SETTINGS_OPTIONS)
+                        self.game_state.selected_setting = (
+                            self.game_state.selected_setting + 1
+                        ) % len(SETTINGS_OPTIONS)
                     elif event.key == pygame.K_ESCAPE:
                         self.update_beatmap_difficulties()
                         self.return_to_menu()
-                    # Ajust settings
                     elif event.key in (pygame.K_LEFT, pygame.K_RIGHT):
-                        name, key, minimum, maximum, step = (SETTINGS_OPTIONS[self.game_state.selected_setting])
-
+                        _, key, minimum, maximum, step = (
+                            SETTINGS_OPTIONS[self.game_state.selected_setting]
+                        )
                         current = self.game_state.settings[key]
+
                         if isinstance(current, bool):
                             self.game_state.settings[key] = not current
+                        elif event.key == pygame.K_LEFT:
+                            self.game_state.settings[key] = max(
+                                minimum, current - step
+                            )
                         else:
-                            if event.key == pygame.K_LEFT:
-                                self.game_state.settings[key] = max(minimum, current - step)
-                            elif event.key == pygame.K_RIGHT:
-                                self.game_state.settings[key] = min(maximum, current + step)
-                
+                            self.game_state.settings[key] = min(
+                                maximum, current + step
+                            )
+
                 elif self.game_state.state == "playing":
                     if event.key == pygame.K_ESCAPE:
-                        self.return_to_menu()
+                        if self.playlist_active:
+                            # In playlist mode, leaving a map goes to its
+                            # result screen; leaving that screen queues next.
+                            self._finish_map()
+                        else:
+                            self.return_to_menu()
                     elif event.key == pygame.K_p:
                         if self.game_state.paused:
-                            self.game_state.start_time = pygame.time.get_ticks() - self.game_state.pause_time
+                            self.game_state.start_time = (
+                                pygame.time.get_ticks()
+                                - self.game_state.pause_time
+                            )
                             self.game_state.paused = False
                         else:
-                            # We need current time calculation helper or access current_time
-                            self.game_state.pause_time = pygame.time.get_ticks() - self.game_state.start_time
+                            self.game_state.pause_time = (
+                                pygame.time.get_ticks()
+                                - self.game_state.start_time
+                            )
                             self.game_state.paused = True
                     elif event.key == pygame.K_r:
-                        self.start_game()
+                        if self.playlist_active:
+                            self.start_playlist_map(self.playlist_index)
+                        else:
+                            self.start_game()
 
                 elif self.game_state.state == "results":
                     if event.key == pygame.K_ESCAPE:
-                        self.return_to_menu()
+                        self.leave_results()
 
-            # Mouse events
             if event.type == pygame.MOUSEBUTTONDOWN:
                 if self.game_state.state == "menu":
-                    if event.button == pygame.BUTTON_WHEELUP:
-                        if self.game_state.beatmaps:
-                            self.game_state.selected_map = (self.game_state.selected_map - 1) % len(self.game_state.beatmaps)
-                    elif event.button == pygame.BUTTON_WHEELDOWN:
-                        if self.game_state.beatmaps:
-                            self.game_state.selected_map = (self.game_state.selected_map + 1) % len(self.game_state.beatmaps)
+                    if event.button == pygame.BUTTON_WHEELUP and self.game_state.beatmaps:
+                        self.game_state.selected_map = (
+                            self.game_state.selected_map - 1
+                        ) % len(self.game_state.beatmaps)
+                    elif event.button == pygame.BUTTON_WHEELDOWN and self.game_state.beatmaps:
+                        self.game_state.selected_map = (
+                            self.game_state.selected_map + 1
+                        ) % len(self.game_state.beatmaps)
 
                 elif self.game_state.state == "settings":
                     if event.button == pygame.BUTTON_WHEELUP:
-                        self.game_state.selected_setting = (self.game_state.selected_setting - 1) % len(SETTINGS_OPTIONS)
+                        self.game_state.selected_setting = (
+                            self.game_state.selected_setting - 1
+                        ) % len(SETTINGS_OPTIONS)
                     elif event.button == pygame.BUTTON_WHEELDOWN:
-                        self.game_state.selected_setting = (self.game_state.selected_setting + 1) % len(SETTINGS_OPTIONS)
+                        self.game_state.selected_setting = (
+                            self.game_state.selected_setting + 1
+                        ) % len(SETTINGS_OPTIONS)
 
                 elif self.game_state.state == "results":
                     if event.button == pygame.BUTTON_LEFT:
-                        self.return_to_menu()
+                        self.leave_results()
 
-            # Hitting the circle
-            if self.game_state.state == "playing" and not self.game_state.paused:
-                if (
-                    (event.type == pygame.MOUSEBUTTONDOWN and event.button == pygame.BUTTON_LEFT) or
-                    (event.type == pygame.MOUSEBUTTONDOWN and event.button == pygame.BUTTON_RIGHT) or
-                    (event.type == pygame.KEYDOWN and event.key == pygame.K_z) or
-                    (event.type == pygame.KEYDOWN and event.key == pygame.K_x)
-                ):
-                    mx, my = pygame.mouse.get_pos()
-                    mx /= SCALE
-                    my /= SCALE
-
-                    current_time = pygame.time.get_ticks() - self.game_state.start_time
-
-                    for obj in self.game_state.objects or obj.get("started", False):
-                        if obj["hit"] or obj["miss"]:
-                            continue
-
-                        timing_error = abs(current_time - obj["time"])
-                        distance = math.hypot(mx - obj["x"], my - obj["y"])
-
-                        # Must be within the outermost hit window (Meh) and circle radius
-                        if timing_error <= self.game_state.hit_window[2] and distance <= self.game_state.circle_radius:
-                            if obj["type"] == "slider":
-                                obj["started"] = True
-                                obj["tracking"] = True
-                            else:
-                                obj["hit"] = True
-
-                            great_window, ok_window, meh_window = self.game_state.hit_window
-
-                            # Calculate signed error (negative = early, positive = late)
-                            signed_error = current_time - obj["time"]
-                            self.game_state.hit_errors.append((signed_error, pygame.time.get_ticks()))
-
-                            if timing_error <= great_window:
-                                base_points = 300
-                                self.game_state.count_300 += 1
-                            elif timing_error <= ok_window:
-                                base_points = 100
-                                self.game_state.count_100 += 1
-                            else:
-                                base_points = 50
-                                self.game_state.count_50 += 1
-
-                            combo_multiplier = 1.0 + (self.game_state.combo * 1.0)
-                            earned_score = int(base_points * combo_multiplier)
-
-                            self.game_state.score += earned_score
-                            self.game_state.combo += 1
-                            
-                            if self.game_state.combo > self.game_state.max_combo:
-                                self.game_state.max_combo = self.game_state.combo
-                            break
+    # ------------------------------------------------------------------
+    # Starting maps / playlist progression
+    # ------------------------------------------------------------------
 
     def start_game(self):
+        """Start the selected free-select map."""
         if not self.game_state.beatmaps:
             return
 
-        selected = self.game_state.beatmaps[self.game_state.selected_map]['file']
+        selected_entry = self.game_state.beatmaps[
+            self.game_state.selected_map
+        ]
+        selected = Path(selected_entry["file"])
+
         try:
-            self.game_state.current_map_difficulty = self.game_state.beatmaps[self.game_state.selected_map]['difficulty']
+            self.game_state.current_map_difficulty = selected_entry["difficulty"]
             map_data = load_beatmap(selected, self.game_state)
         except (ValueError, OSError) as error:
             print(f"Error loading map: {error}")
             return
 
-        # Pass map data and name to reset_game, which handles all variable clearing
-        self.game_state.reset_game(map_data, selected.stem)
-        self.game_state.start_time = pygame.time.get_ticks() + self.game_state.settings["pre_song_delay"]
+        self.reset_game(map_data, selected.stem)
+        self._begin_song()
+
+    def start_playlist_map(self, index):
+        """Load a playlist entry directly, without showing the menu."""
+        if index < 0 or index >= len(self.playlist_entries):
+            self._finish_playlist()
+            return
+
+        entry = self.playlist_entries[index]
+        filename = entry["file"]
+
+        self.apply_map_modifiers(entry)
+
+        try:
+            difficulty = get_difficulty(
+                filename,
+                self.game_state.settings["speed_modifier"],
+                self.game_state.settings["difficulty_modifier"],
+                self.game_state.settings["hidden_modifier"]
+            )
+            self.game_state.current_map_difficulty = difficulty
+            map_data = load_beatmap(filename, self.game_state)
+        except (ValueError, OSError) as error:
+            print(f"Error loading playlist map '{filename}': {error}")
+            # Skip an unreadable entry and continue with the next one.
+            self.playlist_index = index
+            self.start_playlist_map(index + 1)
+            return
+
+        self.playlist_index = index
+        self.reset_game(map_data, filename.stem)
+        self._begin_song()
+
+    def _begin_song(self):
+        self.input_held = False
+        self.game_state.start_time = (
+            pygame.time.get_ticks()
+            + self.game_state.settings["pre_song_delay"]
+        )
         self.game_state.state = "playing"
+        self.game_state.paused = False
 
     def reset_game(self, map_data, map_name):
-        self.objects = map_data["objects"]
-        self.circle_radius = map_data["circle_radius"]
-        self.approach_time = map_data["approach_time"]
-        self.hit_window = map_data["hit_window"]
-        self.current_map_name = map_name
-        
-        # Reset all gameplay stats & score counters
-        self.score = 0
-        self.combo = 0
-        self.max_combo = 0
-        self.misses = 0
-        self.count_300 = 0
-        self.count_100 = 0
-        self.count_50 = 0
-        
-        # Clear UR bar history ticks
-        self.hit_errors.clear()
-        
-        self.paused = False
-        self.pause_time = 0
+        """Reset the GameState for a newly loaded map."""
+        state = self.game_state
+
+        state.objects = map_data["objects"]
+        state.circle_radius = map_data["circle_radius"]
+        state.approach_time = map_data["approach_time"]
+        state.hit_window = map_data["hit_window"]
+        state.current_map_name = map_name
+
+        state.score = 0
+        state.combo = 0
+        state.max_combo = 0
+        state.misses = 0
+        state.count_300 = 0
+        state.count_100 = 0
+        state.count_50 = 0
+        state.hit_errors.clear()
+
+        state.paused = False
+        state.pause_time = 0
+
+    def _finish_map(self):
+        """Calculate the current result and show it."""
+        if self.game_state.state != "playing":
+            return
+
+        self.game_state.performance_points = calculate_pp(
+            self.game_state,
+            self.game_state.current_map_difficulty,
+            False
+        )
+        self.game_state.paused = False
+        self.game_state.state = "results"
+        self.input_held = False
+
+    def leave_results(self):
+        """
+        Leaving results advances a playlist. The result screen remains visible
+        until this method is triggered by Escape or a left click.
+        """
+        if self.playlist_active:
+            self.start_playlist_map(self.playlist_index + 1)
+        else:
+            self.return_to_menu()
+
+    def _finish_playlist(self):
+        self.playlist_active = False
+        self.playlist_entries = []
+        self.playlist_index = -1
+        self.game_state.paused = False
+        # Do not return to the menu after a playlist. End the application.
+        self.running = False
 
     def return_to_menu(self):
         self.game_state.paused = False
         self.game_state.state = "menu"
+        self.input_held = False
 
     def open_settings(self):
         self.game_state.paused = False
         self.game_state.state = "settings"
 
+    # ------------------------------------------------------------------
+    # Per-frame update
+    # ------------------------------------------------------------------
+
     def update(self, current_time):
         if self.game_state.state == "menu":
-            if self.game_state.beatmaps == []:
+            if not self.game_state.beatmaps:
                 self.load_beatmaps()
 
         elif self.game_state.state == "playing" and not self.game_state.paused:
+            self._poll_human_gameplay_input()
+            self.update_sliders(current_time)
 
-            # Update active sliders first
-            self.update_sliders(self.game_state, current_time)
-
-            # Automatic miss detection
             for obj in self.game_state.objects:
                 if obj["hit"] or obj["miss"]:
                     continue
 
-                # Sliders get until their endpoint to complete.
                 deadline = (
                     obj["end_time"] if obj["type"] == "slider"
                     else obj["time"]
@@ -302,53 +596,40 @@ class Game:
                     self.game_state.combo = 0
                     self.game_state.misses += 1
 
-            # Check whether the map is finished
+            if self.game_state.objects:
+                last_object_end = max(
+                    obj["end_time"] if obj["type"] == "slider" else obj["time"]
+                    for obj in self.game_state.objects
+                )
+            else:
+                last_object_end = 0
+
             if (
                 all(obj["hit"] or obj["miss"] for obj in self.game_state.objects)
-                and current_time >= max(
-                    (
-                        obj["end_time"] if obj["type"] == "slider" else obj["time"]
-                    )
-                    for obj in self.game_state.objects
-                ) + 500 # Delay time before result screen
+                and current_time >= last_object_end + 500
             ):
-                self.game_state.performance_points = calculate_pp(
-                    self.game_state,
-                    self.game_state.current_map_difficulty,
-                    False
-                )
-                self.game_state.state = "results"
+                self._finish_map()
 
         pygame.mouse.set_visible(self.game_state.state != "playing")
 
-    def update_sliders(self, game_state, current_time):
-        mouse_x, mouse_y = pygame.mouse.get_pos()
-        mouse_x /= SCALE
-        mouse_y /= SCALE
+    def update_sliders(self, current_time):
+        state = self.game_state
 
-        mouse_buttons = pygame.mouse.get_pressed()
-        keys = pygame.key.get_pressed()
-
-        holding = (
-            mouse_buttons[0]
-            or mouse_buttons[2]
-            or keys[pygame.K_z]
-            or keys[pygame.K_x]
-        )
-
-        for obj in game_state.objects:
+        for obj in state.objects:
             if obj["type"] != "slider" or not obj.get("started", False):
                 continue
-
             if obj["hit"] or obj["miss"]:
                 continue
 
             ball_x, ball_y = slider_position(obj, current_time)
-            distance = math.hypot(mouse_x - ball_x, mouse_y - ball_y)
+            distance = math.hypot(
+                self.input_x - ball_x,
+                self.input_y - ball_y
+            )
 
             obj["tracking"] = (
-                holding
-                and distance <= game_state.circle_radius * 2.0
+                self.input_held
+                and distance <= state.circle_radius * 2.0
             )
 
             if current_time >= obj["end_time"]:
@@ -356,16 +637,22 @@ class Game:
                     obj["hit"] = True
                 else:
                     obj["miss"] = True
-                    game_state.misses += 1
-                    game_state.combo = 0
+                    state.misses += 1
+                    state.combo = 0
+
+    # ------------------------------------------------------------------
+    # Rendering
+    # ------------------------------------------------------------------
 
     def render(self, current_time):
         if self.game_state.state == "menu":
             draw_menu(self.screen, self.renderer, self.game_state)
-        if self.game_state.state == "settings":
+        elif self.game_state.state == "settings":
             draw_settings(self.screen, self.renderer, self.game_state)
         elif self.game_state.state == "playing":
-            draw_gameplay(self.screen, self.renderer, self.game_state, current_time)
+            draw_gameplay(
+                self.screen, self.renderer, self.game_state, current_time
+            )
         elif self.game_state.state == "results":
             draw_results(self.screen, self.renderer, self.game_state)
 

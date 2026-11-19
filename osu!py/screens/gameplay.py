@@ -50,18 +50,28 @@ def draw_circle(screen, renderer, obj, current_time, game_state):
         alpha = 255
 
     # Get combo color
-    base_color = COMBO_COLORS[obj["color_index"] % len(COMBO_COLORS)]
+    has_color = game_state.settings["circle_color"]
+    base_color = [0, 0, 0]
+    if has_color == True:
+        base_color = COMBO_COLORS[obj["color_index"] % len(COMBO_COLORS)]
 
     # Transparent drawing surface
     overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
 
     # Approach circle
     if not hidden:
-        pygame.draw.circle(
-            overlay, (*base_color, alpha),
-            (int(x * SCALE), int(y * SCALE)),
-            int(approach_radius * SCALE), 3
-        )
+        if has_color == True:
+            pygame.draw.circle(
+                overlay, (*base_color, alpha),
+                (int(x * SCALE), int(y * SCALE)),
+                int(approach_radius * SCALE), 3
+            )
+        else:
+            pygame.draw.circle(
+                overlay, (*WHITE, alpha),
+                (int(x * SCALE), int(y * SCALE)),
+                int(approach_radius * SCALE), 3
+            )
 
     # Outer border
     pygame.draw.circle(
@@ -114,7 +124,10 @@ def draw_slider_ball(screen, obj, current_time, game_state):
     position = (int(x * SCALE), int(y * SCALE))
     radius = int(game_state.circle_radius * SCALE)
 
-    color = COMBO_COLORS[obj["color_index"] % len(COMBO_COLORS)]
+    has_color = game_state.settings["circle_color"]
+    color = [0, 0, 0]
+    if has_color == True:
+        color = COMBO_COLORS[obj["color_index"] % len(COMBO_COLORS)]
 
     pygame.draw.circle(screen, WHITE, position, radius)
     pygame.draw.circle(screen, color, position, max(1, radius - 3))
@@ -124,8 +137,13 @@ def draw_slider_track(screen, obj, game_state, current_time):
     start = (int(obj["x"] * SCALE), int(obj["y"] * SCALE))
     end = (int(obj["end_x"] * SCALE), int(obj["end_y"] * SCALE))
 
+
+    has_color = game_state.settings["circle_color"]
+    color = [0, 0, 0]
+    if has_color == True:
+        color = COMBO_COLORS[obj["color_index"] % len(COMBO_COLORS)]
+
     radius = int(game_state.circle_radius * SCALE)
-    color = COMBO_COLORS[obj["color_index"] % len(COMBO_COLORS)]
 
     # Temporary transparent surface
     overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)

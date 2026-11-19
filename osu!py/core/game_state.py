@@ -8,12 +8,18 @@ class GameState:
         self.selected_map = 0
         self.scroll_offset = 0
 
+        # Playlist
+        self.playlist = None
+        self.playlist_maps = []
+        self.playlist_index = 0
+
         # Settings
         self.settings = {
             "speed_modifier": 1,
             "difficulty_modifier": 0,
             "hidden_modifier": 0,
             "show_rating": True,
+            "circle_color": True,
             "circle_numbers": True,
             "follow_points": True,
             "pre_song_delay": 1000 # 1 second

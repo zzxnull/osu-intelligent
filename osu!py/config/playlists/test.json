@@ -1,0 +1,18 @@
+{
+    "name": "testing",
+
+    "maps": [
+        {
+            "file": "test-beatmap1.txt",
+            "speed_modifier": 1.2,
+            "difficulty_modifier": -1,
+            "hidden_modifier": 0
+        },
+        {
+            "file": "test-beatmap2.txt",
+            "speed_modifier": 0.8,
+            "difficulty_modifier": 1,
+            "hidden_modifier": 1
+        }
+    ]
+}

@@ -1,0 +1,10 @@
+{
+    "name": "test",
+
+    "settings": {
+        "show_rating": true,
+        "circle_numbers": false,
+        "follow_points": false,
+        "pre_song_delay": 200
+    }
+}
