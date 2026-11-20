@@ -48,14 +48,14 @@ def draw_settings(screen, renderer, game_state):
     for i, (name, key, minimum, maximum, step) in enumerate(
         SETTINGS_OPTIONS
     ):
-        y = 145 + i * 36
+        y = 145 + i * 32
 
         # Highlight selected setting
         if i == selected:
             pygame.draw.rect(
                 screen,
                 (55, 85, 120),
-                (110, y, 548, 40),
+                (110, y, 548, 32),
                 border_radius=5
             )
             color = YELLOW

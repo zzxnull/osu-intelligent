@@ -300,23 +300,18 @@ class Game:
         return False
 
     def _poll_human_gameplay_input(self):
-        """Read pygame controls only when human_input is 'human'."""
-        if self.game_state.settings["human_input"] != False:
-            return
-
         mouse_x, mouse_y = pygame.mouse.get_pos()
         self.aim(mouse_x / SCALE, mouse_y / SCALE)
 
         mouse_buttons = pygame.mouse.get_pressed()
         keys = pygame.key.get_pressed()
-
+        
         held = (
             mouse_buttons[0]
             or mouse_buttons[2]
             or keys[pygame.K_z]
             or keys[pygame.K_x]
         )
-
         self.click(held)
 
     # ------------------------------------------------------------------
