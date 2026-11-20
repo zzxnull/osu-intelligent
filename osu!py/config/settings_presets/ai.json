@@ -1,11 +1,12 @@
 {
-    "name": "test",
+    "name": "ai-preset",
 
     "settings": {
-        "show_rating": true,
+        "show_rating": false,
         "circle_color": false,
         "circle_numbers": false,
         "follow_points": false,
+        "human_input": false,
         "pre_song_delay": 200
     }
 }
