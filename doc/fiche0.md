@@ -26,6 +26,10 @@
   - https://www.youtube.com/watch?v=uRDBco-cSK4
 - **Sources de données ou Univers virtuels :** https://github.com/altera-al/project-sid
 
+#### ILLUSTRER LE PROJET
+
+![Illustration du projet](/doc/images/f0-i1-1.jpeg)
+
 #### Résumer le projet
 Le projet SID consiste à créer une civilisation complète dans Minecraft. Le but est de construire une société organisée et réaliste dans laquelle les joueurs peuvent vivre, travailler, commercer et participer au développement de leur communauté.
 
@@ -50,6 +54,10 @@ Lobjectif du projet SID est de créer une expérience Minecraft immersive où le
   - https://www.youtube.com/watch?v=cAvSV4b1kcg
   - https://github.com/VedalAI/neuro-sdk
 - **Sources de données ou Univers virtuels :** https://neurosama.fandom.com/wiki/Osu!
+
+#### ILLUSTRER LE PROJET
+
+![Illustration du projet](/doc/images/f0-i2-1.jpeg)
 
 #### Résumer le projet
 Ce projet porte sur l’étude de Neuro-sama, une intelligence artificielle capable de jouer au jeu de rythme osu!. L’objectif est de comprendre comment une IA peut analyser les éléments du jeu, repérer les cercles à l’écran, déterminer le bon moment pour cliquer et améliorer ses performances.
@@ -179,6 +187,9 @@ Le dépôt public officiel contient le SDK d'intégration de Neuro, et non le mo
 ```
 
 ### RÉSULTATS
+
+![Illustration du projet](/doc/images/f0-i2-2.jpeg)
+
 #### Explications
 Les résultats obtenus par Neuro-sama montrent une amélioration importante de ses capacités à jouer au jeu osu!. Au début de son apprentissage, l'intelligence artificielle avait de la difficulté à suivre le rythme et à réussir les notes. Cependant, après plusieurs séances d'entraînement et d'amélioration, elle a réussi à atteindre une précision de 87 %, puis de 94 % et finalement de 98 % sur différentes cartes musicales.
 
@@ -199,6 +210,10 @@ En conclusion, Neuro-sama constitue un exemple intéressant d'intelligence artif
 - **URLs du projet :**
   - https://www.youtube.com/watch?v=zFLQU70QstY&t=334s
 - **Sources de données ou Univers virtuels :** https://www.dexerto.com/gaming/youtuber-uses-ai-to-shatter-trackmanias-untouchable-record-3246676
+
+#### ILLUSTRER LE PROJET
+
+![Illustration du projet](/doc/images/f0-i3-1.jpeg)
 
 #### Résumer le projet
 Yosh a développé une intelligence artificielle capable de conduire de manière autonome dans Trackmania Nations Forever (TMNF). Son objectif était de battre le record du monde de la piste A01, le premier circuit de la campagne officielle, avec un des classement les plus maximisé du jeu.
