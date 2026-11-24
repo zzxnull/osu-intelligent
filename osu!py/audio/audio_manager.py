@@ -36,9 +36,11 @@ class AudioManager:
     # MUSIC
     # --------------------
 
-    def play_music(self, path):
-        pygame.mixer.music.load(path)
+    def load_music(self, music_name):
+        pygame.mixer.music.load(f"assets/audio/music/{music_name}")
         pygame.mixer.music.set_volume(self.music_volume)
+
+    def play_music(self):
         pygame.mixer.music.play()
 
     def pause_music(self):

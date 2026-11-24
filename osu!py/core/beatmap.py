@@ -40,9 +40,9 @@ def get_difficulty(filename, speed_modifier, difficulty_modifier, hidden_modifie
 
             if line.startswith(":"):
                 param, value = line.split(",")
-                value = float(value)
 
                 if param == ":CS":
+                    value = float(value)
                     circle_radius = get_radius_from_cs(value, difficulty_modifier)
 
     return calculate_difficulty(filename, circle_radius, speed_modifier, hidden_modifier)
@@ -71,18 +71,24 @@ def load_beatmap(filename, game_state):
                 # Metadata
                 if line.startswith(":"):
                     param, value = line.split(",", 1)
-                    value = float(value)
+                    value = value.strip()
 
                     match param:
+                        case ":AUDIO":
+                            game_state.current_map_AUDIO = value
+
                         case ":CS":
+                            value = float(value)
                             game_state.current_map_CS = value
                             circle_radius = get_radius_from_cs(value, difficultyModifier)
 
                         case ":AR":
+                            value = float(value)
                             game_state.current_map_AR = value
                             approach_time = get_approach_time_from_ar(value, speedModifier, difficultyModifier)
 
                         case ":OD":
+                            value = float(value)
                             game_state.current_map_OD = value
                             hit_window = get_hit_window_from_od(value, speedModifier, difficultyModifier)
 

@@ -43,10 +43,12 @@ class GameState:
         self.hit_errors = deque(maxlen=40)
 
         self.paused = False
+        self.music_started = False
         self.pause_time = 0
         self.start_time = 0
         self.results_start_time = 0
         
+        self.current_map_AUDIO = None
         self.current_map_CS = None
         self.current_map_AR = None
         self.current_map_OD = None

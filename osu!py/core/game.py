@@ -462,6 +462,7 @@ class Game:
         try:
             self.game_state.current_map_difficulty = selected_entry["difficulty"]
             map_data = load_beatmap(selected, self.game_state)
+            self.audio.load_music(self.game_state.current_map_AUDIO)
         except (ValueError, OSError) as error:
             print(f"Error loading map: {error}")
             return
@@ -490,6 +491,7 @@ class Game:
             )
             self.game_state.current_map_difficulty = difficulty
             map_data = load_beatmap(filename, self.game_state)
+            self.audio.load_music(self.game_state.current_map_AUDIO)
         except (ValueError, OSError) as error:
             print(f"Error loading playlist map '{filename}': {error}")
             # Skip an unreadable entry and continue with the next one.
@@ -507,6 +509,7 @@ class Game:
             pygame.time.get_ticks()
             + self.game_state.settings["pre_song_delay"]
         )
+        self.game_state.music_started = False
         self.game_state.state = "playing"
         self.game_state.paused = False
 
@@ -542,6 +545,7 @@ class Game:
             self.game_state.current_map_difficulty,
             False
         )
+        self.audio.stop_music()
         self.game_state.paused = False
         self.game_state.state = "results"
         self.input_held = False
@@ -565,6 +569,7 @@ class Game:
         self.running = False
 
     def return_to_menu(self):
+        self.audio.stop_music()
         self.game_state.paused = False
         self.game_state.state = "menu"
         self.input_held = False
@@ -582,42 +587,55 @@ class Game:
             if not self.game_state.beatmaps:
                 self.load_beatmaps()
 
-        elif self.game_state.state == "playing" and not self.game_state.paused:
-            if self.game_state.settings["human_input"] == True:
-                self._poll_human_gameplay_input()
-                
-            self.update_sliders(current_time)
+        elif self.game_state.paused:
+            self.audio.pause_music()
 
-            # Send data (slider) to audio manager for slide sound
-            self.audio.update_slider_audio(self.game_state)
-
-            for obj in self.game_state.objects:
-                if obj["hit"] or obj["miss"]:
-                    continue
-
-                deadline = (
-                    obj["end_time"] if obj["type"] == "slider"
-                    else obj["time"]
-                )
-
-                if current_time > deadline + self.game_state.hit_window[2]:
-                    obj["miss"] = True
-                    self.game_state.combo = 0
-                    self.game_state.misses += 1
-
-            if self.game_state.objects:
-                last_object_end = max(
-                    obj["end_time"] if obj["type"] == "slider" else obj["time"]
-                    for obj in self.game_state.objects
-                )
+        elif self.game_state.state == "playing":
+            # Start music
+            if not self.game_state.music_started:
+                if pygame.time.get_ticks() >= self.game_state.start_time:
+                    self.audio.play_music()
+                    self.game_state.music_started = True
             else:
-                last_object_end = 0
+                self.audio.resume_music()
 
-            if (
-                all(obj["hit"] or obj["miss"] for obj in self.game_state.objects)
-                and current_time >= last_object_end + 500
-            ):
-                self._finish_map()
+            # Gameplay loop
+            if not self.game_state.paused:
+                if self.game_state.settings["human_input"] == True:
+                    self._poll_human_gameplay_input()
+                    
+                self.update_sliders(current_time)
+
+                # Send data (slider) to audio manager for slide sound
+                self.audio.update_slider_audio(self.game_state)
+
+                for obj in self.game_state.objects:
+                    if obj["hit"] or obj["miss"]:
+                        continue
+
+                    deadline = (
+                        obj["end_time"] if obj["type"] == "slider"
+                        else obj["time"]
+                    )
+
+                    if current_time > deadline + self.game_state.hit_window[2]:
+                        obj["miss"] = True
+                        self.game_state.combo = 0
+                        self.game_state.misses += 1
+
+                if self.game_state.objects:
+                    last_object_end = max(
+                        obj["end_time"] if obj["type"] == "slider" else obj["time"]
+                        for obj in self.game_state.objects
+                    )
+                else:
+                    last_object_end = 0
+
+                if (
+                    all(obj["hit"] or obj["miss"] for obj in self.game_state.objects)
+                    and current_time >= last_object_end + 500
+                ):
+                    self._finish_map()
 
         pygame.mouse.set_visible(self.game_state.state != "playing")
 
