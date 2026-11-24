@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import pygame
+from audio.audio_manager import AudioManager
 
 from config.settings import WIDTH, HEIGHT, FPS, SCALE, BEATMAP_FOLDER
 from core.game_state import GameState
@@ -143,6 +144,10 @@ class Game:
     # ------------------------------------------------------------------
 
     def run(self):
+        # Initialize AudioManager
+        self.audio = AudioManager()
+        self.audio.load_sounds()
+
         while self.running:
             self.clock.tick(FPS)
             self.handle_events()
@@ -274,8 +279,10 @@ class Game:
             if obj["type"] == "slider":
                 obj["started"] = True
                 obj["tracking"] = True
+                self.audio.play_circle()
             else:
                 obj["hit"] = True
+                self.audio.play_circle()
 
             great_window, ok_window, _meh_window = state.hit_window
             signed_error = current_time - obj["time"]
@@ -580,6 +587,9 @@ class Game:
                 self._poll_human_gameplay_input()
                 
             self.update_sliders(current_time)
+
+            # Send data (slider) to audio manager for slide sound
+            self.audio.update_slider_audio(self.game_state)
 
             for obj in self.game_state.objects:
                 if obj["hit"] or obj["miss"]:
