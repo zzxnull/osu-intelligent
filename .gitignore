@@ -2,6 +2,8 @@
 /py!porter/osu!_maps
 /py!porter/osu!py_maps
 
+/osu!py/assets/audio/music
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

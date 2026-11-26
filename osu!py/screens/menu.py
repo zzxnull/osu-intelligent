@@ -4,7 +4,7 @@ from core.game_state import GameState
 from core.beatmap import get_difficulty
 
 game_state = GameState()
-MAX_VISIBLE_MAPS = 100 # Reduce if future errors happen
+MAX_VISIBLE_MAPS = 12 # Reduce if future errors happen
 saved_difficulties = []
 
 def save_difficuty(beatmaps):
@@ -42,13 +42,13 @@ def draw_menu(screen, renderer, game_state):
             beatmap = game_state.beatmaps[i]
 
             relative_index = i - game_state.scroll_offset
-            y = 145 + relative_index * 32
+            y = 145 + relative_index * 27
 
             if i == game_state.selected_map:
                 pygame.draw.rect(
                     screen,
                     (55, 85, 120),
-                    (110, y, 548, 29),
+                    (110, y, 548, 24),
                     border_radius=4
                 )
                 color = YELLOW
@@ -56,11 +56,22 @@ def draw_menu(screen, renderer, game_state):
                 color = WHITE
 
             map_name = beatmap["name"]
+
             if game_state.settings["show_rating"]:
-                difficulty = f" - {beatmap["difficulty"]:.2f}*"
+                difficulty = f"{beatmap['difficulty']:.2f}* - "
             else:
                 difficulty = ""
 
-            text = renderer.font.render(f"{map_name}{difficulty}", True, color)
+            # Use a smaller font for the beatmap list
+            map_font = pygame.font.SysFont("Arial", 19, bold=False)
 
+            # Keep the text within the available width
+            max_width = 515
+            full_name = f"{difficulty}{map_name}"
+
+            while map_font.size(full_name)[0] > max_width and len(map_name) > 3:
+                map_name = map_name[:-1]
+                full_name = f"{difficulty}{map_name.rstrip()}..."
+
+            text = map_font.render(full_name, True, color)
             screen.blit(text, (125, y + 2))

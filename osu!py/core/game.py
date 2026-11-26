@@ -431,6 +431,16 @@ class Game:
                             self.game_state.selected_map + 1
                         ) % len(self.game_state.beatmaps)
 
+                    if self.game_state.beatmaps:
+                        if self.game_state.selected_map < self.game_state.scroll_offset:
+                            self.game_state.scroll_offset = self.game_state.selected_map
+                        elif self.game_state.selected_map >= (
+                            self.game_state.scroll_offset + MAX_VISIBLE_MAPS
+                        ):
+                            self.game_state.scroll_offset = (
+                                self.game_state.selected_map - MAX_VISIBLE_MAPS + 1
+                            )
+
                 elif self.game_state.state == "settings":
                     if event.button == pygame.BUTTON_WHEELUP:
                         self.game_state.selected_setting = (
@@ -594,6 +604,7 @@ class Game:
             # Start music
             if not self.game_state.music_started:
                 if pygame.time.get_ticks() >= self.game_state.start_time:
+                    self.audio.set_music_speed(self.game_state.settings['speed_modifier'])
                     self.audio.play_music()
                     self.game_state.music_started = True
             else:

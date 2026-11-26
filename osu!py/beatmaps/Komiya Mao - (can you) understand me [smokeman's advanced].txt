@@ -1,4 +1,5 @@
 # V2 FORMAT
+:AUDIO,komiya-mao-can-you-understand-me.mp3
 :CS,3.6
 :AR,7
 :OD,5.5
