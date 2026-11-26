@@ -18,7 +18,7 @@ Une chose que j'ai remarqué avec l'inspiration est que le mouvement du curseur 
 - **Ce que je dérive et modifie :** À la place d'utiliser le client officiel de osu! en local, je vais faire une version python, l'IA va reçevoir les données du jeu, je sais pas s'il va recevoir un affichage visuel. (Peut-être faire plusieurs IA?)
 
 ### Illustrer le projet
-![Illustration du projet](/doc/images/f1-1.jpeg)
+![Illustration du projet](/doc/illustrations/f1-1.jpeg)
 *Source : Moi*
 
 ---
@@ -114,7 +114,7 @@ Le dépôt public officiel contient le SDK d'intégration de Neuro, et non le mo
 ```
 
 ### Illustrer l'algorithme (le dedans)
-![Illustration du projet](/doc/images/f1-2.jpeg)
+![Illustration du projet](/doc/illustrations/f1-2.jpeg)
 *Source : Moi*
 
 ---
@@ -125,5 +125,5 @@ Le dépôt public officiel contient le SDK d'intégration de Neuro, et non le mo
 pygame
 
 ### Exemple de visualisation visée
-![Illustration du projet](/doc/images/f1-3.jpeg)
+![Illustration du projet](/doc/illustrations/f1-3.jpeg)
 *Source : mrekk, jynxi et autre*

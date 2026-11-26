@@ -2,6 +2,8 @@ import tkinter as tk
 import re
 from tkinter import filedialog, messagebox
 from pathlib import Path
+import argparse
+import sys
 
 
 OUTPUT_FOLDER = Path(__file__).parent / "osu!py_maps"
@@ -26,9 +28,22 @@ def select_file():
     return filename or None
 
 
+def select_folder():
+    root = tk.Tk()
+    root.withdraw()
+
+    folder = filedialog.askdirectory(
+        title="Select osu! Beatmap Folder"
+    )
+
+    root.destroy()
+
+    return folder or None
+
+
 def make_map_name(metadata, fallback):
-    artist = metadata.get("ArtistUnicode") or metadata.get("Artist", "")
-    title = metadata.get("TitleUnicode") or metadata.get("Title", "")
+    artist = metadata.get("Artist") or metadata.get("ArtistUnicode", "")
+    title = metadata.get("Title") or metadata.get("TitleUnicode", "")
     version = metadata.get("Version", "")
 
     if artist and title:
@@ -297,13 +312,25 @@ def parse_custom_txt(filename):
     return cs, ar, od, objects
 
 
-def export_beatmap(filename, cs, ar, od, objects, map_name=None):
-    OUTPUT_FOLDER.mkdir(parents=True, exist_ok=True)
+def export_beatmap(
+    filename,
+    cs,
+    ar,
+    od,
+    objects,
+    map_name=None,
+    output_dir=None
+):
+    if output_dir is None:
+        output_dir = OUTPUT_FOLDER
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     if map_name is None:
         map_name = Path(filename).stem
 
-    output_path = OUTPUT_FOLDER / (map_name + ".txt")
+    output_path = output_dir / (map_name + ".txt")
 
     counter = 1
 
@@ -404,5 +431,90 @@ def import_beatmap(filename=None):
         return None
 
 
+def import_folder(folder):
+    folder = Path(folder)
+
+    if not folder.is_dir():
+        print(f"Invalid folder: {folder}")
+        return
+
+    # Create an output folder matching the selected folder name.
+    batch_output = OUTPUT_FOLDER / folder.name
+
+    # Recursively discover .osu files.
+    osu_files = sorted(
+        folder.rglob("*.osu"),
+        key=lambda path: str(path).lower()
+    )
+
+    print(f"\nFound {len(osu_files)} beatmaps.")
+    print(f"Source: {folder}")
+    print(f"Destination: {batch_output}\n")
+
+    if not osu_files:
+        print("No .osu files found.")
+        return
+
+    successful = 0
+    failed = 0
+
+    for index, filename in enumerate(osu_files, 1):
+
+        print(f"[{index}/{len(osu_files)}] {filename.name}")
+
+        try:
+            cs, ar, od, objects, map_name = parse_osu(filename)
+
+            output = export_beatmap(
+                filename,
+                cs,
+                ar,
+                od,
+                objects,
+                map_name,
+                output_dir=batch_output
+            )
+
+            print(f"  Exported: {output.name}")
+
+            successful += 1
+
+        except Exception as error:
+            print(f"  FAILED: {error}")
+            failed += 1
+
+    print("\n" + "=" * 40)
+    print("BATCH IMPORT COMPLETE")
+    print("=" * 40)
+
+    print(f"Found:      {len(osu_files)}")
+    print(f"Successful: {successful}")
+    print(f"Failed:     {failed}")
+    print(f"Output:     {batch_output.resolve()}")
+
+
 if __name__ == "__main__":
-    import_beatmap()
+
+    parser = argparse.ArgumentParser(
+        description="osu!py Beatmap Importer"
+    )
+
+    parser.add_argument(
+        "--batch",
+        nargs="?",
+        const="",
+        metavar="FOLDER",
+        help="Recursively import all .osu files from a folder"
+    )
+
+    args = parser.parse_args()
+
+    if args.batch is not None:
+        folder = args.batch or select_folder()
+
+        if folder:
+            import_folder(folder)
+
+    else:
+        # Original single-map importing
+        import_beatmap()
