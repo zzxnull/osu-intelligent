@@ -49,6 +49,13 @@ class Game:
         self.input_y = HEIGHT / (2 * SCALE)
         self.input_held = False
 
+        self.held_inputs = {
+            "mouse_left": False,
+            "mouse_right": False,
+            "z": False,
+            "x": False,
+        }
+
         # Playlist state. None means normal menu/free-select mode.
         self.playlist_name = None
         self.playlist_entries = []
@@ -239,10 +246,9 @@ class Game:
         current song time is used.
         """
         pressed = bool(pressed)
-        was_held = self.input_held
         self.input_held = pressed
 
-        if not pressed or was_held:
+        if not pressed:
             return False
 
         if self.game_state.state != "playing" or self.game_state.paused:
@@ -315,13 +321,24 @@ class Game:
         mouse_buttons = pygame.mouse.get_pressed()
         keys = pygame.key.get_pressed()
 
-        held = (
-            mouse_buttons[0]
-            or mouse_buttons[2]
-            or keys[pygame.K_z]
-            or keys[pygame.K_x]
-        )
-        self.click(held)
+        current_inputs = {
+            "mouse_left": mouse_buttons[0],
+            "mouse_right": mouse_buttons[2],
+            "z": keys[pygame.K_z],
+            "x": keys[pygame.K_x],
+        }
+
+        # Check each input independently for a new press.
+        for input_name, pressed in current_inputs.items():
+            previously_pressed = self.held_inputs[input_name]
+
+            if pressed and not previously_pressed:
+                self.click(True)
+
+            self.held_inputs[input_name] = pressed
+
+        # Update the overall hold state for sliders.
+        self.input_held = any(current_inputs.values())
 
     # ------------------------------------------------------------------
     # Events

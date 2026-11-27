@@ -1,4 +1,5 @@
 # V2 FORMAT
+:AUDIO,kisida-kyodan-and-the-akebosi-rockets-shitteru-madousho-wa-donki-ni-mo-naru-no-yo.mp3
 :CS,3
 :AR,5
 :OD,4

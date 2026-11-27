@@ -1,4 +1,5 @@
 # V2 FORMAT
+:AUDIO,hiura-masako-yamirenge.mp3
 :CS,3.3
 :AR,8.7
 :OD,7

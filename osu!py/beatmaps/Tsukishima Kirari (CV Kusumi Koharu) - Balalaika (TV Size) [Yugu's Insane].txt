@@ -1,4 +1,5 @@
 # V2 FORMAT
+:AUDIO,tsukishima-kirari-cv-kusumi-koharu-balalaika.mp3
 :CS,4.5
 :AR,8.5
 :OD,6.5

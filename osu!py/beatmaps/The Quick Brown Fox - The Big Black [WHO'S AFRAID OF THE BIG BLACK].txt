@@ -1,4 +1,5 @@
 # V2 FORMAT
+:AUDIO,the-quick-brown-fox-the-big-black.mp3
 :CS,4
 :AR,10
 :OD,7
