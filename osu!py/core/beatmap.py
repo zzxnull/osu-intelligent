@@ -75,7 +75,7 @@ def load_beatmap(filename, game_state):
 
                     match param:
                         case ":AUDIO":
-                            game_state.current_map_AUDIO = value
+                            game_state.current_map_audio = value
 
                         case ":CS":
                             value = float(value)

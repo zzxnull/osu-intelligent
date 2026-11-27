@@ -8,6 +8,15 @@ import os
 class AudioManager:
 
     def __init__(self):
+        # Initialize mixer if necessary
+        if not pygame.mixer.get_init():
+            pygame.mixer.init(
+                frequency=44100,
+                size=-16,
+                channels=2,
+                buffer=1024
+            )
+
         # Music related inits
         self.music_loaded = False
         self.music_data = None
@@ -146,7 +155,7 @@ class AudioManager:
             return False
 
 
-    def load_music(self, music_name):
+    def load_music(self, music_name, speed=1.0):
         if not music_name:
             self.music_loaded = False
             return False
@@ -159,23 +168,34 @@ class AudioManager:
             return False
 
         try:
-            # Read original audio
             self.music_data, self.music_sample_rate = sf.read(
                 str(music_path),
                 dtype="float32",
                 always_2d=True
             )
 
-            self.music_loaded = True
-            self.music_speed = 1.0
+            if len(self.music_data) == 0:
+                raise ValueError("Music file contains no audio data")
 
-            # Generate and load normal-speed music
-            return self.set_music_speed(1.0)
+            if not pygame.mixer.get_init():
+                raise pygame.error("Pygame mixer is not initialized")
+
+            success = self.set_music_speed(speed)
+
+            self.music_loaded = success
+
+            if not success:
+                self.music_data = None
+
+            return success
 
         except (pygame.error, OSError, ValueError) as e:
+
             print(f"[Audio] Could not load music: {e}")
+
             self.music_loaded = False
             self.music_data = None
+
             return False
 
 

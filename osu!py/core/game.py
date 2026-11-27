@@ -403,12 +403,14 @@ class Game:
                                 pygame.time.get_ticks()
                                 - self.game_state.pause_time
                             )
+                            self.audio.resume_music()
                             self.game_state.paused = False
                         else:
                             self.game_state.pause_time = (
                                 pygame.time.get_ticks()
                                 - self.game_state.start_time
                             )
+                            self.audio.pause_music()
                             self.game_state.paused = True
                     elif event.key == pygame.K_r:
                         if self.playlist_active:
@@ -472,7 +474,7 @@ class Game:
         try:
             self.game_state.current_map_difficulty = selected_entry["difficulty"]
             map_data = load_beatmap(selected, self.game_state)
-            self.audio.load_music(self.game_state.current_map_AUDIO)
+            music_success = self.audio.load_music(self.game_state.current_map_audio, self.game_state.settings["speed_modifier"])
         except (ValueError, OSError) as error:
             print(f"Error loading map: {error}")
             return
@@ -501,7 +503,7 @@ class Game:
             )
             self.game_state.current_map_difficulty = difficulty
             map_data = load_beatmap(filename, self.game_state)
-            self.audio.load_music(self.game_state.current_map_AUDIO)
+            self.audio.load_music(self.game_state.current_map_audio, self.game_state.settings["speed_modifier"])
         except (ValueError, OSError) as error:
             print(f"Error loading playlist map '{filename}': {error}")
             # Skip an unreadable entry and continue with the next one.
@@ -546,19 +548,22 @@ class Game:
         state.pause_time = 0
 
     def _finish_map(self):
-        """Calculate the current result and show it."""
-        if self.game_state.state != "playing":
-            return
+        try:
+            """Calculate the current result and show it."""
+            if self.game_state.state != "playing":
+                return
 
-        self.game_state.performance_points = calculate_pp(
-            self.game_state,
-            self.game_state.current_map_difficulty,
-            False
-        )
-        self.audio.stop_music()
-        self.game_state.paused = False
-        self.game_state.state = "results"
-        self.input_held = False
+            self.game_state.performance_points = calculate_pp(
+                self.game_state,
+                self.game_state.current_map_difficulty,
+                False
+            )
+            self.audio.stop_music()
+            self.game_state.paused = False
+            self.game_state.state = "results"
+            self.input_held = False
+        except:
+            print("lol _finish_map died")
 
     def leave_results(self):
         """
@@ -597,18 +602,15 @@ class Game:
             if not self.game_state.beatmaps:
                 self.load_beatmaps()
 
-        elif self.game_state.paused:
-            self.audio.pause_music()
-
         elif self.game_state.state == "playing":
             # Start music
             if not self.game_state.music_started:
                 if pygame.time.get_ticks() >= self.game_state.start_time:
-                    self.audio.set_music_speed(self.game_state.settings['speed_modifier'])
-                    self.audio.play_music()
-                    self.game_state.music_started = True
-            else:
-                self.audio.resume_music()
+                    if self.audio.music_loaded:
+                        self.audio.play_music()
+                        self.game_state.music_started = True
+                    else:
+                        print("[Game] Music was not loaded!")
 
             # Gameplay loop
             if not self.game_state.paused:

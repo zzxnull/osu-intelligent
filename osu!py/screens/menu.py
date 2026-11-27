@@ -5,12 +5,6 @@ from core.beatmap import get_difficulty
 
 game_state = GameState()
 MAX_VISIBLE_MAPS = 12 # Reduce if future errors happen
-saved_difficulties = []
-
-def save_difficuty(beatmaps):
-    if saved_difficulties == []:
-        for i in range(len(beatmaps)):
-            saved_difficulties.append([beatmaps[i], get_difficulty(beatmaps[i])]) # [name, difficulty]
 
 def draw_menu(screen, renderer, game_state):
     screen.fill(BG)
