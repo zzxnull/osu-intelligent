@@ -1,12 +1,44 @@
 import pygame
-from config.settings import WIDTH, BG, WHITE, YELLOW, GRAY, DARK_GRAY
+from config.settings import WIDTH, HEIGHT, BG, WHITE, YELLOW, GRAY, DARK_GRAY
 from core.game_state import GameState
-from core.beatmap import get_difficulty
+from core.difficulty import calculate_pp
 
 game_state = GameState()
 MAX_VISIBLE_MAPS = 12 # Reduce if future errors happen
 
+# Update pp estimate, seperated from draw menu to save on ressources
+def update_pp_estimates(game_state):
+    if not game_state.beatmaps:
+        game_state.pp_estimates = []
+        return
+
+    beatmap = game_state.beatmaps[game_state.selected_map]
+    speed = game_state.settings["speed_modifier"]
+
+    cache_key = (game_state.selected_map, speed)
+    if cache_key == game_state.pp_cache_key:
+        return
+
+    # Accuracy presets
+    accuracies = [100, 99, 97.5, 95, 90]
+    game_state.pp_estimates = [
+        (
+            acc,
+            calculate_pp(
+                game_state,
+                beatmap["difficulty"],
+                acc,
+                beatmap["length"],
+                beatmap["od"],
+                True
+            )
+        )
+        for acc in accuracies
+    ]
+    game_state.pp_cache_key = cache_key
+
 def draw_menu(screen, renderer, game_state):
+    update_pp_estimates(game_state)
     screen.fill(BG)
     speedModifier = game_state.settings["speed_modifier"]
 
@@ -69,3 +101,34 @@ def draw_menu(screen, renderer, game_state):
 
             text = map_font.render(full_name, True, color)
             screen.blit(text, (125, y + 2))
+
+        # PP Estimates
+        if game_state.beatmaps and game_state.settings["show_rating"]:
+            update_pp_estimates(game_state)
+
+            pp_font = pygame.font.SysFont("Arial", 16)
+
+            pp_y = HEIGHT - 60
+
+            total_width = 0
+            rendered_values = []
+
+            for acc, pp in game_state.pp_estimates:
+                text = pp_font.render(
+                    f"{acc:g}%: {pp:.0f}pp",
+                    True,
+                    GRAY
+                )
+
+                rendered_values.append(text)
+                total_width += text.get_width()
+
+            # Spacing between estimates
+            spacing = 25
+            total_width += spacing * (len(rendered_values) - 1)
+
+            x = (WIDTH - total_width) // 2
+
+            for text in rendered_values:
+                screen.blit(text, (x, pp_y))
+                x += text.get_width() + spacing

@@ -48,7 +48,10 @@ class GameState:
         self.pause_time = 0
         self.start_time = 0
         self.results_start_time = 0
-        
+
+        self.pp_estimates = []
+        self.pp_cache_key = None
+
         self.current_map_audio = None
         self.current_map_CS = None
         self.current_map_AR = None

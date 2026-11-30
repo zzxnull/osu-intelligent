@@ -47,6 +47,25 @@ def get_difficulty(filename, speed_modifier, difficulty_modifier, hidden_modifie
 
     return calculate_difficulty(filename, circle_radius, speed_modifier, hidden_modifier)
 
+def get_beatmap_length(filename):
+    length = 0
+    with open(filename, "r", encoding="utf-8") as file:
+        for line_number, line in enumerate(file, start=1):
+            line = line.strip()
+            if line.startswith("C") or line.startswith("S"):
+                length += 1
+
+    return length
+
+def get_beatmap_od(filename):
+    with open(filename, "r", encoding="utf-8") as file:
+        for line_number, line in enumerate(file, start=1):
+            if line.startswith(":OD"):
+                param, value = line.split(",", 1)
+                value = value.strip()
+                if param == ":OD":
+                    return float(value)
+
 # Load map and object, applies speed modifier
 def load_beatmap(filename, game_state):
     speedModifier = game_state.settings["speed_modifier"]

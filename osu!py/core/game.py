@@ -8,7 +8,7 @@ from audio.audio_manager import AudioManager
 
 from config.settings import WIDTH, HEIGHT, FPS, SCALE, BEATMAP_FOLDER
 from core.game_state import GameState
-from core.beatmap import load_beatmap, get_difficulty
+from core.beatmap import load_beatmap, get_difficulty, get_beatmap_length, get_beatmap_od
 from core.difficulty import calculate_pp
 from core.timing import slider_position
 from graphics.renderer import Renderer
@@ -190,10 +190,15 @@ class Game:
                 self.game_state.settings["hidden_modifier"]
             )
 
+            length = get_beatmap_length(filename)
+            od = get_beatmap_od(filename)
+
             self.game_state.beatmaps.append({
                 "file": filename,
                 "name": filename.stem,
-                "difficulty": difficulty
+                "difficulty": difficulty,
+                "length": length,
+                "od": od
             })
 
         self.game_state.beatmaps.sort(key=lambda item: item["difficulty"])
@@ -358,6 +363,19 @@ class Game:
                         self.game_state.selected_map = (
                             self.game_state.selected_map - 1
                         ) % len(self.game_state.beatmaps)
+
+                        # DEBUG HERE
+                        # print(
+                        #     calculate_pp(
+                        #         self.game_state,
+                        #         self.game_state.beatmaps[self.game_state.selected_map]["difficulty"],
+                        #         100,
+                        #         self.game_state.beatmaps[self.game_state.selected_map]["length"],
+                        #         self.game_state.beatmaps[self.game_state.selected_map]["od"],
+                        #         True
+                        #     )
+                        # )
+
                     elif event.key == pygame.K_DOWN and self.game_state.beatmaps:
                         self.game_state.selected_map = (
                             self.game_state.selected_map + 1
@@ -491,7 +509,7 @@ class Game:
         try:
             self.game_state.current_map_difficulty = selected_entry["difficulty"]
             map_data = load_beatmap(selected, self.game_state)
-            music_success = self.audio.load_music(self.game_state.current_map_audio, self.game_state.settings["speed_modifier"])
+            self.audio.load_music(self.game_state.current_map_audio, self.game_state.settings["speed_modifier"])
         except (ValueError, OSError) as error:
             print(f"Error loading map: {error}")
             return
@@ -573,6 +591,9 @@ class Game:
             self.game_state.performance_points = calculate_pp(
                 self.game_state,
                 self.game_state.current_map_difficulty,
+                self.game_state.accuracy,
+                len(self.game_state.objects),
+                self.game_state.current_map_OD,
                 False
             )
             self.audio.stop_music()

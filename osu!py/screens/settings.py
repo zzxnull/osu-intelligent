@@ -5,7 +5,7 @@ SETTINGS_OPTIONS = [
     ("Play Speed Modifier", "speed_modifier", 0.50, 2.00, 0.10),
     ("Difficulty Modifier", "difficulty_modifier", -1, 1, 1), # -1 -> EZ, 0 -> NM, 1 -> HR
     ("Hidden Modifier", "hidden_modifier", 0, 1, 1), # HD, not a bool :D
-    ("Show Star Rating", "show_rating", None, None, None),
+    ("Show Star/pp Rating", "show_rating", None, None, None),
     ("Circle Color", "circle_color", None, None, None),
     ("Circle Numbers", "circle_numbers", None, None, None),
     ("Follow Points", "follow_points", None, None, None),

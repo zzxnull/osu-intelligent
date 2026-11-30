@@ -1,13 +1,21 @@
 import math
 
-from config.settings import STAR_MULTIPLIER, HIDDEN_MULTIPLIER
+# STAR RATING
+from config.settings import DIFFICULTY_GAMMA ,STAR_MULTIPLIER, HIDDEN_MULTIPLIER
 from config.settings import SECTION_MS, PEAK_DECAY, MIN_DT
 from config.settings import PRECISION_SIZE, PRECISION_GAMMA
 from config.settings import ANGLE_TOLERANCE, ANGLE_BONUS
 from config.settings import AIM_SCALE, AIM_TAU, AIM_WEIGHT
-from config.settings import SPEED_TAU, SPEED_FLOOR, SPEED_EXP, SPEED_SCALE
-from config.settings import SPACING_BONUS, STREAM_DT, STREAM_BONUS, STREAM_CAP, SPEED_WEIGHT
+from config.settings import SPACING_BONUS, STREAM_DT, STREAM_BONUS, STREAM_CAP
+from config.settings import SPEED_TAU, SPEED_FLOOR, SPEED_EXP, SPEED_SCALE, SPEED_WEIGHT
 from config.settings import SYNERGY
+
+# PP RATING
+from config.settings import PP_BASE_MULTIPLIER, PP_DIFFICULTY_EXPONENT
+from config.settings import PP_LENGTH_BASE, PP_LENGTH_WEIGHT, PP_LENGTH_REFERENCE, PP_LENGTH_EXPONENT, PP_LENGTH_MIN, PP_LENGTH_MAX
+from config.settings import PP_OD_BASE, PP_OD_SCALE
+from config.settings import PP_ACCURACY_BASE_EXPONENT, PP_ACCURACY_OD_WEIGHT, PP_ACCURACY_LENGTH_WEIGHT
+from config.settings import PP_COMBO_EXPONENT
 
 def calculate_delta(previousNote, note):
     dx = note[0] - previousNote[0]
@@ -155,48 +163,51 @@ def calculate_difficulty(filename, circleRadius, speedModifier, hiddenModifier):
     multiplier = STAR_MULTIPLIER
     if hiddenModifier: multiplier *= HIDDEN_MULTIPLIER
 
-    return multiplier * math.sqrt(difficulty)
+    return multiplier * (difficulty ** DIFFICULTY_GAMMA)
 
 # cs is already implemented in difficulty
-def calculate_pp(game_state, difficulty, isPerfect):
-    length = len(game_state.objects)
-    max_combo = game_state.max_combo
-    od = game_state.current_map_OD
+def calculate_pp(game_state, difficulty, accuracy, length, od, forceFullCombo):
+    speed_modifier = game_state.settings["speed_modifier"]
 
-    if not isPerfect:
-        accuracy = game_state.accuracy / 100
+    if forceFullCombo:
+        max_combo = length
     else:
-        accuracy = 1
+        max_combo = game_state.max_combo
 
     if length <= 0:
         return 0.0
 
     # Clamp inputs
-    accuracy = max(0.0, min(1.0, accuracy))
+    accuracy = max(0.0, min(1.0, accuracy / 100))
 
-    combo_ratio = max(
-        0.0,
-        min(1.0, max_combo / length)
-    )
+    combo_ratio = max(0.0, min(1.0, max_combo / length))
 
     # 1. Base difficulty
-    base = 12 * (difficulty ** 1.25)
+    base = PP_BASE_MULTIPLIER * (difficulty ** PP_DIFFICULTY_EXPONENT)
 
     # 2. Length bonus
-    length_bonus = (length / 100) ** 0.55
+    length_bonus = PP_LENGTH_BASE + PP_LENGTH_WEIGHT * (
+        (length / PP_LENGTH_REFERENCE) ** PP_LENGTH_EXPONENT
+    )
 
-    # 3. Accuracy exponent
+    length_bonus = max(PP_LENGTH_MIN, min(PP_LENGTH_MAX, length_bonus))
+
+    # 3. Effective OD
+    effective_od = (
+        PP_OD_BASE - (PP_OD_BASE - PP_OD_SCALE * od) / speed_modifier
+    ) / PP_OD_SCALE
+
+    # 4. Accuracy
     accuracy_exponent = (
-        2.5
-        + 0.18 * od
-        + 0.35 * math.log1p(length / 100)
+        PP_ACCURACY_BASE_EXPONENT
+        + PP_ACCURACY_OD_WEIGHT * effective_od
+        + PP_ACCURACY_LENGTH_WEIGHT * math.log1p(length / PP_LENGTH_REFERENCE)
     )
 
     accuracy_multiplier = accuracy ** accuracy_exponent
 
-    # 4. Combo multiplier
-    combo_multiplier = combo_ratio ** 0.35
+    # 5. Combo
+    combo_multiplier = combo_ratio ** PP_COMBO_EXPONENT
 
     # Final PP
-    pp = base * length_bonus * accuracy_multiplier * combo_multiplier
-    return pp
+    return base * length_bonus * accuracy_multiplier * combo_multiplier
