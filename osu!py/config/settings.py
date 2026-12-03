@@ -53,7 +53,7 @@ PEAK_DECAY        = 0.95   # weight falloff for sorted peaks
 MIN_DT            = 25.0   # ms, clamp so ultra-short gaps don't explode
 # ---
 PRECISION_SIZE    = 36.48  # SIZE REFERENCE! 36.48px is radius for CS 4
-PRECISION_GAMMA   = 0.80   # power of precision multiplier, lower values balances multiplier towards 1
+PRECISION_GAMMA   = 0.50   # power of precision multiplier, lower values balances multiplier towards 1
 # ---
 ANGLE_TOLERANCE   = 80.0   # How wide the rewarded angle range is
 ANGLE_BONUS       = 0.35   # extra aim difficulty for wider jumps

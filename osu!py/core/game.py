@@ -1,6 +1,7 @@
 import json
 import math
 import sys
+import random
 from pathlib import Path
 
 import pygame
@@ -16,7 +17,7 @@ from screens.menu import draw_menu, MAX_VISIBLE_MAPS
 from screens.settings import draw_settings, SETTINGS_OPTIONS
 from screens.gameplay import draw_gameplay
 from screens.results import draw_results
-
+from screens.autoplay import draw_autoplay_menu, handle_autoplay_event, AUTOPLAY_DEFAULTS
 
 PLAYLIST_DIR = Path("config/playlists")
 SETTINGS_DIR = Path("config/settings_presets")
@@ -61,6 +62,15 @@ class Game:
         self.playlist_entries = []
         self.playlist_index = -1
         self.playlist_active = False
+
+        # Autoplay state
+        self.autoplay_entries = []
+        self.autoplay_index = -1
+        self.autoplay_active = False
+        self.autoplay_selected = 0
+
+        self.autoplay_editing = False
+        self.autoplay_input_text = ""
 
         # The input backend is deliberately a setting so an AI/controller can
         # call aim() and click() without generating OS or pygame input events.
@@ -140,11 +150,115 @@ class Game:
         # free-select menu between playlist maps.
         self.game_state.beatmaps = []
 
+    # ------------------------------------------------------------------
+    # Autoplay configuration / progression
+    # ------------------------------------------------------------------
+
+    def open_autoplay_menu(self):
+        self.game_state.state = "autoplay_menu"
+        self.autoplay_selected = 0
+        self.autoplay_editing = False
+        self.autoplay_input_text = ""
+
+    def get_autoplay_maps(self):
+        config = self.game_state.autoplay_config
+
+        eligible = []
+
+        for entry in self.game_state.beatmaps:
+
+            if not config["min_length"] <= entry["length"] <= config["max_length"]:
+                continue
+
+            if not config["min_od"] <= entry["od"] <= config["max_od"]:
+                continue
+
+            if not config["min_difficulty"] <= entry["difficulty"] <= config["max_difficulty"]:
+                continue
+
+            eligible.append(entry)
+
+        return eligible
+
+    def start_autoplay(self):
+        self.autoplay_original_speed = self.game_state.settings["speed_modifier"]
+        maps = self.get_autoplay_maps()
+
+        if not maps:
+            print("No maps match autoplay restrictions.")
+            return
+
+        if self.game_state.autoplay_config["random_order"]:
+            random.shuffle(maps)
+
+        self.autoplay_entries = maps
+        self.autoplay_index = 0
+        self.autoplay_active = True
+
+        self.start_autoplay_map(0)
+
+    def start_autoplay_map(self, index):
+        if index >= len(self.autoplay_entries):
+            if self.game_state.autoplay_config["loop"]:
+                self.start_autoplay()
+            else:
+                self._finish_autoplay()
+            return
+
+        entry = self.autoplay_entries[index]
+        filename = entry["file"]
+
+        config = self.game_state.autoplay_config
+        speed = random.uniform(
+            config["min_speed"],
+            config["max_speed"]
+        )
+
+        self.game_state.settings["speed_modifier"] = speed
+
+        try:
+            # Autoplay uses the current global difficulty settings.
+            difficulty = get_difficulty(
+                filename,
+                speed,
+                self.game_state.settings["difficulty_modifier"],
+                self.game_state.settings["hidden_modifier"]
+            )
+
+            self.game_state.current_map_difficulty = difficulty
+
+            map_data = load_beatmap(filename, self.game_state)
+
+            self.audio.load_music(
+                self.game_state.current_map_audio,
+                speed
+            )
+
+        except (ValueError, OSError) as error:
+            print(f"Error loading autoplay map '{filename}': {error}")
+            self.start_autoplay_map(index + 1)
+            return
+
+        self.autoplay_index = index
+
+        self.reset_game(map_data, filename.stem)
+        self._begin_song()
+
     def apply_map_modifiers(self, entry):
         settings = self.game_state.settings
-        settings["speed_modifier"] = entry["speed_modifier"]
-        settings["difficulty_modifier"] = entry["difficulty_modifier"]
-        settings["hidden_modifier"] = entry["hidden_modifier"]
+
+        settings["speed_modifier"] = entry.get(
+            "speed_modifier",
+            settings["speed_modifier"]
+        )
+        settings["difficulty_modifier"] = entry.get(
+            "difficulty_modifier",
+            settings["difficulty_modifier"]
+        )
+        settings["hidden_modifier"] = entry.get(
+            "hidden_modifier",
+            settings["hidden_modifier"]
+        )
 
     # ------------------------------------------------------------------
     # Main loop
@@ -355,6 +469,29 @@ class Game:
                 self.running = False
                 continue
 
+            # Autoplay menu handles ALL its own events (keyboard + mouse wheel).
+            if self.game_state.state == "autoplay_menu":
+                action, selected, editing, input_text = handle_autoplay_event(
+                    event,
+                    self.game_state.autoplay_config,
+                    self.autoplay_selected,
+                    self.autoplay_editing,
+                    self.autoplay_input_text
+                )
+
+                self.autoplay_selected = selected
+                self.autoplay_editing = editing
+                self.autoplay_input_text = input_text
+
+                if action == "start":
+                    self.start_autoplay()
+                elif action == "back":
+                    self.return_to_menu()
+                elif action == "invalid":
+                    print("Invalid autoplay settings!")
+
+                continue
+
             if event.type == pygame.KEYDOWN:
                 if self.game_state.state == "menu":
                     if event.key == pygame.K_ESCAPE:
@@ -371,6 +508,8 @@ class Game:
                         self.start_game()
                     elif event.key == pygame.K_TAB:
                         self.open_settings()
+                    elif event.key == pygame.K_a:
+                        self.open_autoplay_menu()
 
                     if self.game_state.beatmaps:
                         if self.game_state.selected_map < self.game_state.scroll_offset:
@@ -383,60 +522,71 @@ class Game:
                             )
 
                 elif self.game_state.state == "settings":
-                    if event.key == pygame.K_UP:
+                    if event.key in (pygame.K_ESCAPE, pygame.K_TAB):
+                        self.return_to_menu()
+
+                    elif event.key == pygame.K_UP:
                         self.game_state.selected_setting = (
                             self.game_state.selected_setting - 1
                         ) % len(SETTINGS_OPTIONS)
+
                     elif event.key == pygame.K_DOWN:
                         self.game_state.selected_setting = (
                             self.game_state.selected_setting + 1
                         ) % len(SETTINGS_OPTIONS)
-                    elif event.key == pygame.K_ESCAPE:
-                        self.update_beatmap_difficulties()
-                        self.return_to_menu()
+
                     elif event.key in (pygame.K_LEFT, pygame.K_RIGHT):
                         _, key, minimum, maximum, step = (
                             SETTINGS_OPTIONS[self.game_state.selected_setting]
                         )
+
                         current = self.game_state.settings[key]
 
                         if isinstance(current, bool):
                             self.game_state.settings[key] = not current
+
                         elif event.key == pygame.K_LEFT:
                             self.game_state.settings[key] = max(
                                 minimum, current - step
                             )
+
                         else:
                             self.game_state.settings[key] = min(
                                 maximum, current + step
                             )
 
+                elif self.game_state.state == "autoplay_menu":
+                    action, selected, editing, input_text = handle_autoplay_event(
+                        event,
+                        self.game_state.autoplay_config,
+                        self.autoplay_selected,
+                        self.autoplay_editing,
+                        self.autoplay_input_text
+                    )
+                    self.autoplay_selected = selected
+                    self.autoplay_editing = editing
+                    self.autoplay_input_text = input_text
+                    if action == "start":
+                        self.start_autoplay()
+                    elif action == "back":
+                        self.return_to_menu()
+                    elif action == "invalid":
+                        print("Invalid autoplay settings!")
+
                 elif self.game_state.state == "playing":
                     if event.key == pygame.K_ESCAPE:
-                        if self.playlist_active:
-                            # In playlist mode, leaving a map goes to its
-                            # result screen; leaving that screen queues next.
+                        if self.playlist_active or self.autoplay_active:
                             self._finish_map()
                         else:
                             self.return_to_menu()
-                    elif event.key == pygame.K_p:
-                        if self.game_state.paused:
-                            self.game_state.start_time = (
-                                pygame.time.get_ticks()
-                                - self.game_state.pause_time
-                            )
-                            self.audio.resume_music()
-                            self.game_state.paused = False
-                        else:
-                            self.game_state.pause_time = (
-                                pygame.time.get_ticks()
-                                - self.game_state.start_time
-                            )
-                            self.audio.pause_music()
-                            self.game_state.paused = True
+
                     elif event.key == pygame.K_r:
-                        if self.playlist_active:
+                        if self.autoplay_active:
+                            self.start_autoplay_map(self.autoplay_index)
+
+                        elif self.playlist_active:
                             self.start_playlist_map(self.playlist_index)
+
                         else:
                             self.start_game()
 
@@ -592,11 +742,14 @@ class Game:
 
     def leave_results(self):
         """
-        Leaving results advances a playlist. The result screen remains visible
-        until this method is triggered by Escape or a left click.
+        Leaving results advances autoplay or playlist.
         """
-        if self.playlist_active:
+        if self.autoplay_active:
+            self.start_autoplay_map(self.autoplay_index + 1)
+
+        elif self.playlist_active:
             self.start_playlist_map(self.playlist_index + 1)
+
         else:
             self.return_to_menu()
 
@@ -608,11 +761,22 @@ class Game:
         # Do not return to the menu after a playlist. End the application.
         self.running = False
 
+    def _finish_autoplay(self):
+        self.autoplay_active = False
+        self.autoplay_entries = []
+        self.autoplay_index = -1
+
+        self.game_state.settings["speed_modifier"] = self.autoplay_original_speed
+
+        self.update_beatmap_difficulties()
+        self.return_to_menu()
+
     def return_to_menu(self):
         self.audio.stop_music()
         self.game_state.paused = False
         self.game_state.state = "menu"
         self.input_held = False
+        self.update_beatmap_difficulties()
 
     def open_settings(self):
         self.game_state.paused = False
@@ -712,12 +876,25 @@ class Game:
     def render(self, current_time):
         if self.game_state.state == "menu":
             draw_menu(self.screen, self.renderer, self.game_state)
+
         elif self.game_state.state == "settings":
             draw_settings(self.screen, self.renderer, self.game_state)
+
+        elif self.game_state.state == "autoplay_menu":
+            draw_autoplay_menu(
+                self.screen,
+                self.renderer,
+                self.game_state.autoplay_config,
+                self.autoplay_selected,
+                self.autoplay_editing,
+                self.autoplay_input_text
+            )
+
         elif self.game_state.state == "playing":
             draw_gameplay(
                 self.screen, self.renderer, self.game_state, current_time
             )
+
         elif self.game_state.state == "results":
             draw_results(self.screen, self.renderer, self.game_state)
 
