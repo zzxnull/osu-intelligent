@@ -14,8 +14,10 @@ def update_pp_estimates(game_state):
 
     beatmap = game_state.beatmaps[game_state.selected_map]
     speed = game_state.settings["speed_modifier"]
+    difficulty = game_state.settings["difficulty_modifier"]
+    hidden = game_state.settings["hidden_modifier"]
 
-    cache_key = (game_state.selected_map, speed)
+    cache_key = (game_state.selected_map, speed, difficulty, hidden)
     if cache_key == game_state.pp_cache_key:
         return
 

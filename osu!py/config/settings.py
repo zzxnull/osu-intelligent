@@ -75,7 +75,7 @@ SYNERGY           = 0.30   # bonus when both aim and speed are high
 
 # PP RATING
 PP_BASE_MULTIPLIER        = 4      # global PP scale
-PP_DIFFICULTY_EXPONENT    = 2.40   # superlinear difficulty scaling, higher difficulty maps reward disproportionately more
+PP_DIFFICULTY_EXPONENT    = 2.30   # superlinear difficulty scaling, higher difficulty maps reward disproportionately more
 # ---
 PP_LENGTH_BASE            = 0.8    # baseline length multiplier
 PP_LENGTH_WEIGHT          = 0.2    # how much map length affects PP

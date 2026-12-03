@@ -363,19 +363,6 @@ class Game:
                         self.game_state.selected_map = (
                             self.game_state.selected_map - 1
                         ) % len(self.game_state.beatmaps)
-
-                        # DEBUG HERE
-                        # print(
-                        #     calculate_pp(
-                        #         self.game_state,
-                        #         self.game_state.beatmaps[self.game_state.selected_map]["difficulty"],
-                        #         100,
-                        #         self.game_state.beatmaps[self.game_state.selected_map]["length"],
-                        #         self.game_state.beatmaps[self.game_state.selected_map]["od"],
-                        #         True
-                        #     )
-                        # )
-
                     elif event.key == pygame.K_DOWN and self.game_state.beatmaps:
                         self.game_state.selected_map = (
                             self.game_state.selected_map + 1
