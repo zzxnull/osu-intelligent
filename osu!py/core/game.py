@@ -176,14 +176,10 @@ class Game:
         eligible = []
 
         for entry in self.game_state.beatmaps:
-
             if not config["min_length"] <= entry["length"] <= config["max_length"]:
                 continue
 
             if not config["min_od"] <= entry["od"] <= config["max_od"]:
-                continue
-
-            if not config["min_difficulty"] <= entry["difficulty"] <= config["max_difficulty"]:
                 continue
 
             eligible.append(entry)
@@ -257,7 +253,7 @@ class Game:
 
         difficulty_modifier = difficulty_modifiers[selected_mod]
 
-        # HD is independently randomized.
+        # Randomize HD
         hidden_modifier = (
             1 if config["allow_hd"] and random.choice([True, False])
             else 0
@@ -268,7 +264,6 @@ class Game:
         self.game_state.settings["difficulty_modifier"] = difficulty_modifier
         self.game_state.settings["hidden_modifier"] = hidden_modifier
 
-        # Store selected mods for displaying later if desired
         self.autoplay_current_mods = [selected_mod.upper()]
 
         if hidden_modifier:
@@ -282,6 +277,17 @@ class Game:
                 hidden_modifier
             )
 
+            # Check the FINAL randomized difficulty
+            if not config["min_difficulty"] <= difficulty <= config["max_difficulty"]:
+                print(
+                    f"[Autoplay] Skipping {filename.stem} | "
+                    f"{difficulty:.2f}* outside "
+                    f"{config['min_difficulty']:.2f}–"
+                    f"{config['max_difficulty']:.2f}*"
+                )
+                self.start_autoplay_map(index + 1)
+                return
+
             self.game_state.current_map_difficulty = difficulty
 
             map_data = load_beatmap(filename, self.game_state)
@@ -297,40 +303,13 @@ class Game:
             return
 
         self.autoplay_index = index
-
-        self.reset_game(map_data, filename.stem)
-        self._begin_song()
 
         print(
             f"[Autoplay] {filename.stem} | "
             f"{' + '.join(self.autoplay_current_mods)} | "
-            f"{speed:.2f}x"
+            f"{speed:.2f}x | "
+            f"{difficulty:.2f}*"
         )
-
-        try:
-            # Autoplay uses the current global difficulty settings.
-            difficulty = get_difficulty(
-                filename,
-                speed,
-                self.game_state.settings["difficulty_modifier"],
-                self.game_state.settings["hidden_modifier"]
-            )
-
-            self.game_state.current_map_difficulty = difficulty
-
-            map_data = load_beatmap(filename, self.game_state)
-
-            self.audio.load_music(
-                self.game_state.current_map_audio,
-                speed
-            )
-
-        except (ValueError, OSError) as error:
-            print(f"Error loading autoplay map '{filename}': {error}")
-            self.start_autoplay_map(index + 1)
-            return
-
-        self.autoplay_index = index
 
         self.reset_game(map_data, filename.stem)
         self._begin_song()
