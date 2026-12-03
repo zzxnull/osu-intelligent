@@ -2,7 +2,6 @@
     "name": "ai-preset",
 
     "settings": {
-        "show_rating": false,
         "circle_color": false,
         "circle_numbers": false,
         "follow_points": false,
