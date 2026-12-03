@@ -34,7 +34,13 @@ def load_json_config(directory, name):
 
 
 class Game:
-    def __init__(self, playlist_name=None, settings_name=None):
+    def __init__(
+        self,
+        playlist_name=None,
+        settings_name=None,
+        autoplay=False,
+        autoplay_config=None
+    ):
         pygame.init()
         self.screen = pygame.display.set_mode((WIDTH, HEIGHT))
         pygame.display.set_caption("Python osu! Prototype")
@@ -71,6 +77,10 @@ class Game:
 
         self.autoplay_editing = False
         self.autoplay_input_text = ""
+
+        self.autoplay_requested = autoplay
+        if autoplay_config:
+            self.game_state.autoplay_config.update(autoplay_config)
 
         # The input backend is deliberately a setting so an AI/controller can
         # call aim() and click() without generating OS or pygame input events.
@@ -181,14 +191,29 @@ class Game:
         return eligible
 
     def start_autoplay(self):
-        self.autoplay_original_speed = self.game_state.settings["speed_modifier"]
+        config = self.game_state.autoplay_config
+
+        available_mods = [
+            mod for mod in ("ez", "nm", "hr")
+            if config[f"allow_{mod}"]
+        ]
+
+        if not available_mods:
+            print("No difficulty mods enabled!")
+            return
+
+        if not self.autoplay_active:
+            self.autoplay_original_speed = self.game_state.settings["speed_modifier"]
+            self.autoplay_original_difficulty = self.game_state.settings["difficulty_modifier"]
+            self.autoplay_original_hidden = self.game_state.settings["hidden_modifier"]
+
         maps = self.get_autoplay_maps()
 
         if not maps:
             print("No maps match autoplay restrictions.")
             return
 
-        if self.game_state.autoplay_config["random_order"]:
+        if config["random_order"]:
             random.shuffle(maps)
 
         self.autoplay_entries = maps
@@ -209,12 +234,78 @@ class Game:
         filename = entry["file"]
 
         config = self.game_state.autoplay_config
+
+        # Random speed
         speed = random.uniform(
             config["min_speed"],
             config["max_speed"]
         )
 
+        # Select difficulty mod
+        available_mods = [
+            mod for mod in ("ez", "nm", "hr")
+            if config[f"allow_{mod}"]
+        ]
+
+        selected_mod = random.choice(available_mods)
+
+        difficulty_modifiers = {
+            "ez": -1,
+            "nm": 0,
+            "hr": 1
+        }
+
+        difficulty_modifier = difficulty_modifiers[selected_mod]
+
+        # HD is independently randomized.
+        hidden_modifier = (
+            1 if config["allow_hd"] and random.choice([True, False])
+            else 0
+        )
+
+        # Apply selected settings
         self.game_state.settings["speed_modifier"] = speed
+        self.game_state.settings["difficulty_modifier"] = difficulty_modifier
+        self.game_state.settings["hidden_modifier"] = hidden_modifier
+
+        # Store selected mods for displaying later if desired
+        self.autoplay_current_mods = [selected_mod.upper()]
+
+        if hidden_modifier:
+            self.autoplay_current_mods.append("HD")
+
+        try:
+            difficulty = get_difficulty(
+                filename,
+                speed,
+                difficulty_modifier,
+                hidden_modifier
+            )
+
+            self.game_state.current_map_difficulty = difficulty
+
+            map_data = load_beatmap(filename, self.game_state)
+
+            self.audio.load_music(
+                self.game_state.current_map_audio,
+                speed
+            )
+
+        except (ValueError, OSError) as error:
+            print(f"Error loading autoplay map '{filename}': {error}")
+            self.start_autoplay_map(index + 1)
+            return
+
+        self.autoplay_index = index
+
+        self.reset_game(map_data, filename.stem)
+        self._begin_song()
+
+        print(
+            f"[Autoplay] {filename.stem} | "
+            f"{' + '.join(self.autoplay_current_mods)} | "
+            f"{speed:.2f}x"
+        )
 
         try:
             # Autoplay uses the current global difficulty settings.
@@ -268,6 +359,10 @@ class Game:
         # Initialize AudioManager
         self.audio = AudioManager()
         self.audio.load_sounds()
+
+        if self.autoplay_requested:
+            self.load_beatmaps()
+            self.start_autoplay()
 
         while self.running:
             self.clock.tick(FPS)
@@ -766,7 +861,11 @@ class Game:
         self.autoplay_entries = []
         self.autoplay_index = -1
 
-        self.game_state.settings["speed_modifier"] = self.autoplay_original_speed
+        settings = self.game_state.settings
+
+        settings["speed_modifier"] = self.autoplay_original_speed
+        settings["difficulty_modifier"] = self.autoplay_original_difficulty
+        settings["hidden_modifier"] = self.autoplay_original_hidden
 
         self.update_beatmap_difficulties()
         self.return_to_menu()

@@ -32,25 +32,21 @@ class GameState:
 
         # configuration for autoplay
         self.autoplay_config = {
-            "enabled": False,
-
-            # Map restrictions
-            "min_length": 1,       # notes
+            "enabled": True,
+            "min_length": 1,
             "max_length": 999999,
-
             "min_od": 0,
             "max_od": 999,
-
             "min_difficulty": 0,
             "max_difficulty": 999,
-
-            # Speed modifier
             "min_speed": 1,
             "max_speed": 1,
-
-            # Playback
             "random_order": True,
             "loop": False,
+            "allow_ez": True,
+            "allow_nm": True,
+            "allow_hr": True,
+            "allow_hd": True
         }
 
         # Gameplay stats & judgments
