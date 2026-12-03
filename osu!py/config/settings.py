@@ -44,11 +44,13 @@ DEFAULT_OD = 5
 # STAR RATING
 DIFFICULTY_GAMMA  = 0.425  # (difficulty ** GAMMA), nerfs rating of higher rated maps, while keeping easier maps mostly untouched
 STAR_MULTIPLIER   = 2.50   # multiplies difficulty output by constant
-HIDDEN_MULTIPLIER = 1.035  # multiplies difficulty output by constant, when hidden is applied
+STAR_KNEE         = 6.0    # below this, rating is unchanged
+STAR_HIGH_EXP     = 1.20   # slope multiplier above the knee (effective elasticity = GAMMA * this ≈ 0.74)
+HIDDEN_MULTIPLIER = 1.05   # multiplies difficulty output by constant, when hidden is applied
 # ---
 SECTION_MS        = 400.0  # strain peak window
-PEAK_DECAY        = 0.90   # weight falloff for sorted peaks
-MIN_DT            = 40.0   # ms, clamp so ultra-short gaps don't explode
+PEAK_DECAY        = 0.95   # weight falloff for sorted peaks
+MIN_DT            = 25.0   # ms, clamp so ultra-short gaps don't explode
 # ---
 PRECISION_SIZE    = 36.48  # SIZE REFERENCE! 36.48px is radius for CS 4
 PRECISION_GAMMA   = 0.80   # power of precision multiplier, lower values balances multiplier towards 1
@@ -58,24 +60,24 @@ ANGLE_BONUS       = 0.35   # extra aim difficulty for wider jumps
 # ---
 AIM_SCALE         = 3.20   # px/ms -> aim units (200px in 200ms = 1 px/ms -> 2.0)
 AIM_TAU           = 500.0  # ms, how quickly aim strain builds/fades
-AIM_WEIGHT        = 0.75   # how much aim affects final rating
+AIM_WEIGHT        = 0.80   # how much aim affects final rating
 # ---
-SPACING_BONUS     = 0.50   # spaced streams
+SPACING_BONUS     = 0.80   # spaced streams
 STREAM_DT         = 125.0  # ms, a gap below this counts as a stream note (~120 BPM 1/4 and up)
 STREAM_BONUS      = 0.025  # per consecutive stream note
-STREAM_CAP        = 0.75   # max bonus multiplier (+100%)
+STREAM_CAP        = 0.90   # max bonus multiplier (+100%)
 # ---
-SPEED_TAU         = 450.0  # ms, speed is endurance-based, so it's slower
+SPEED_TAU         = 2400   # ms, speed is endurance-based, so it's slower
 SPEED_FLOOR       = 3.00   # notes/sec, slightly higher so slow rhythms still give ~0
-SPEED_EXP         = 1.35   # superlinear: 220 BPM streams are much harder than 160 BPM
-SPEED_SCALE       = 0.525  # compensates for the exponent
-SPEED_WEIGHT      = 0.25   # how much speed affects final rating
+SPEED_EXP         = 1.60   # superlinear: 220 BPM streams are much harder than 160 BPM
+SPEED_SCALE       = 0.40   # compensates for the exponent
+SPEED_WEIGHT      = 0.20   # how much speed affects final rating
 # ---
-SYNERGY           = 0.30   # bonus when both aim and speed are high
+SYNERGY           = 0.50   # bonus when both aim and speed are high
 
 # PP RATING
-PP_BASE_MULTIPLIER        = 4      # global PP scale
-PP_DIFFICULTY_EXPONENT    = 2.30   # superlinear difficulty scaling, higher difficulty maps reward disproportionately more
+PP_BASE_MULTIPLIER        = 2.00   # global PP scale
+PP_DIFFICULTY_EXPONENT    = 3.00   # superlinear difficulty scaling, higher difficulty maps reward disproportionately more
 # ---
 PP_LENGTH_BASE            = 0.8    # baseline length multiplier
 PP_LENGTH_WEIGHT          = 0.2    # how much map length affects PP

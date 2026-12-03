@@ -1,7 +1,7 @@
 import math
 
 # STAR RATING
-from config.settings import DIFFICULTY_GAMMA ,STAR_MULTIPLIER, HIDDEN_MULTIPLIER
+from config.settings import DIFFICULTY_GAMMA ,STAR_MULTIPLIER, STAR_KNEE, STAR_HIGH_EXP, HIDDEN_MULTIPLIER
 from config.settings import SECTION_MS, PEAK_DECAY, MIN_DT
 from config.settings import PRECISION_SIZE, PRECISION_GAMMA
 from config.settings import ANGLE_TOLERANCE, ANGLE_BONUS
@@ -37,6 +37,13 @@ def _weighted_peaks(peaks):
     peaks = sorted(peaks, reverse=True)
     total = sum(p * (PEAK_DECAY ** i) for i, p in enumerate(peaks))
     return total * (1.0 - PEAK_DECAY)  # normalize: sum of weights -> 1 for long maps
+
+
+def _compress(d, mult):
+    sr = STAR_MULTIPLIER * mult * d ** DIFFICULTY_GAMMA
+    if sr <= STAR_KNEE:
+        return sr
+    return STAR_KNEE * (sr / STAR_KNEE) ** STAR_HIGH_EXP
 
 
 def calculate_difficulty(filename, circleRadius, speedModifier, hiddenModifier):
@@ -160,10 +167,12 @@ def calculate_difficulty(filename, circleRadius, speedModifier, hiddenModifier):
         + SYNERGY * min(aim_rating, speed_rating)
     )
 
-    multiplier = STAR_MULTIPLIER
+    multiplier = 1
     if hiddenModifier: multiplier *= HIDDEN_MULTIPLIER
 
-    return multiplier * (difficulty ** DIFFICULTY_GAMMA)
+    sr = _compress(difficulty, multiplier)
+
+    return sr
 
 # cs is already implemented in difficulty
 def calculate_pp(game_state, difficulty, accuracy, length, od, forceFullCombo):
