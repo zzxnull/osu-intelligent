@@ -47,13 +47,13 @@ more etapes
 
 | Étape | Travail | Résultat attendu |
 |---|---|---|
-| 1 | Installer Gymnasium et Stable-Baselines3 | Environnement IA fonctionnel |
-| 2 | Créer `osupy_adapter.py` | Conversion de ton contexte en observations |
-| 3 | Créer `base_env.py` | Interface Gymnasium standardisée |
-| 4 | Implémenter les actions | L'IA peut déplacer le curseur et cliquer |
-| 5 | Créer un Reward Engine minimal | Récompenses pour hits et pénalités pour misses |
-| 6 | Entraîner un premier PPO | Premier agent fonctionnel |
-| 7 | Ajouter les snapshots | Sauvegarde et reprise |
-| 8 | Ajouter les configurations personnalisées | Plusieurs IA indépendantes |
+| 1 | [x] Installer Gymnasium et Stable-Baselines3 | Environnement IA fonctionnel |
+| 2 | [x] Créer `osupy_adapter.py` | Conversion de ton contexte en observations |
+| 3 | [-] Créer `base_env.py` | Interface Gymnasium standardisée |
+| 4 | [-] Implémenter les actions | L'IA peut déplacer le curseur et cliquer |
+| 5 | [-] Créer un Reward Engine minimal | Récompenses pour hits et pénalités pour misses |
+| 6 | [-] Entraîner un premier PPO | Premier agent fonctionnel |
+| 7 | [-] Ajouter les snapshots | Sauvegarde et reprise |
+| 8 | [-] Ajouter les configurations personnalisées | Plusieurs IA indépendantes |
 
 Gymnasium et Stable-Baselines3?
