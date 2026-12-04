@@ -1,0 +1,76 @@
+{
+  "type": "fiche-2-sources-donnees",
+  "date": "2026-12-04T14:55:48.782Z",
+  "identite": {
+    "nomEtudiant": "Alexandre Langlois",
+    "depotGithub": "https://github.com/zzxnull/osu-intelligent/tree/main"
+  },
+  "etat": {
+    "sourcesInspirants": [
+      {
+        "projet": "Civilisation d'IA dans Minecraft — Project SID",
+        "source": "https://github.com/altera-al/project-sid",
+        "licence": "À vérifier selon les composants et ressources réutilisés.",
+        "urls": "Vidéo de présentation : https://www.youtube.com/watch?v=uRDBco-cSK4\n\nLe projet utilise un environnement virtuel généré dans Minecraft. Des agents y évoluent, récoltent des ressources, communiquent et développent des rôles sociaux. Les mondes peuvent être générés et les interactions contribuent à la mémoire des agents. Cette source sert d'inspiration pour la simulation d'un environnement et l'interaction entre agents."
+      },
+      {
+        "projet": "IA osu! — Neuro-sama",
+        "source": "https://neurosama.fandom.com/wiki/Osu/",
+        "licence": "Les droits sur le jeu, les Beatmaps et les ressources appartiennent à leurs détenteurs respectifs; vérifier les conditions avant toute réutilisation.",
+        "urls": "Démonstration : https://www.youtube.com/watch?v=cAvSV4b1kcg\n\nNeuro-sama a notamment été développée pour jouer à osu!. Les Beatmaps communautaires décrivent les objets du jeu, leurs positions et leur chronologie. Elles constituent une référence utile pour osu!py, mais le dataset d'entraînement original de Neuro-sama n'est pas publiquement documenté."
+      },
+      {
+        "projet": "IA Trackmania A01",
+        "source": "https://www.dexerto.com/gaming/youtuber-uses-ai-to-shatter-trackmanias-untouchable-record-3246676",
+        "licence": "Projet original tiers; les droits sur son code et ses ressources ne sont pas présumés réutilisables.",
+        "urls": "Vidéo : https://www.youtube.com/watch?v=zFLQU70QstY&t=334s\n\nCette IA constitue une inspiration pour l'apprentissage par essais répétés dans un environnement de simulation et l'utilisation de récompenses afin d'améliorer progressivement les performances."
+      }
+    ],
+    "sourcesInternet": [
+      {
+        "type": "Jeu / banque de données",
+        "source": "Site officiel de osu! — téléchargement des Beatmaps au format .osu.",
+        "licence": "Variable selon les créateurs et les contenus utilisés; vérifier les conditions de chaque Beatmap.",
+        "urls": "https://osu.ppy.sh/beatmapsets"
+      },
+      {
+        "type": "Documentation",
+        "source": "Documentation du format des Beatmaps osu! (équipe osu!).",
+        "licence": "Documentation communautaire osu!; respecter ses conditions d'utilisation.",
+        "urls": "https://osu.ppy.sh/wiki/en/Beatmap"
+      },
+      {
+        "type": "API",
+        "source": "osu! API v2 — accès aux métadonnées et informations des Beatmaps.",
+        "licence": "API nécessitant une authentification OAuth; les droits sur les contenus retournés doivent être vérifiés séparément.",
+        "urls": "https://osu.ppy.sh/docs/"
+      },
+      {
+        "type": "Univers / jeu de référence",
+        "source": "osu! — référence principale pour les mécaniques, les objets et la difficulté.",
+        "licence": "Jeu propriétaire; les Beatmaps et ressources appartiennent à leurs créateurs respectifs.",
+        "urls": "https://osu.ppy.sh/"
+      },
+      {
+        "type": "Bibliothèque graphique",
+        "source": "Pygame — affichage, gestion des événements, entrées utilisateur et audio dans l'environnement de simulation.",
+        "licence": "GNU LGPL 2.1.",
+        "urls": "https://www.pygame.org/docs/"
+      },
+      {
+        "type": "Outil développé pour le projet",
+        "source": "Générateur de Beatmaps augmentées envisagé : miroirs et transformations géométriques des positions.",
+        "licence": "Code original du projet; à publier avec une licence choisie par l'auteur.",
+        "urls": "Dépôt du projet : https://github.com/zzxnull/osu-intelligent/tree/main"
+      }
+    ],
+    "compositionJeu": "Les données principales proviendront de Beatmaps téléchargées depuis le site officiel de osu!. Plusieurs cartes de difficultés et de styles variés seront importées afin de constituer une banque de données pour les entraînements et les tests. L'IA sera évaluée à l'aide d'un système de récompenses inspiré des Performance Points (pp) de osu!, auquel s'ajouteront des critères qui ne dépendent pas uniquement du score : précision, respect du rythme, nombre d'erreurs, fluidité et caractère naturel des déplacements du curseur. Le système exact de récompenses reste à définir et à tester.",
+    "lienDonneesOuUnivers": "Dépôt GitHub : https://github.com/zzxnull/osu-intelligent/tree/main\nDossier osu!py : https://github.com/zzxnull/osu-intelligent/tree/main/osu!py\nDossier prévu pour les Beatmaps : https://github.com/zzxnull/osu-intelligent/tree/main/osu!py/beatmaps\n\nLes Beatmaps téléchargées seront regroupées dans le dossier prévu à cet effet. Elles alimenteront l'environnement de simulation et les expériences d'apprentissage. Le nombre de cartes sera déterminé selon les téléchargements disponibles.",
+    "annotationsFeatures": "Le projet ne repose pas principalement sur la classification d'images. Les informations utiles sont extraites des fichiers .osu et converties en données numériques.\n\nFeatures envisagées :\n- Position X et position Y de l'objet cible.\n- Temps auquel l'objet doit être touché.\n- Type d'objet : cercle, slider ou spinner.\n- Position actuelle du curseur et position de la cible suivante.\n- Distance, temps restant, vitesse et direction du déplacement.\n\nMesures de performance envisagées : accuracy, combo, score, miss, erreur de timing, fluidité et caractère naturel des mouvements.\n\nLes fichiers d'annotation de type YOLO ou COCO ne sont pas nécessaires pour la première version. Les coordonnées, les temps et les actions du curseur serviront de représentation des états et des actions. Un encodage one-hot pourrait éventuellement être utilisé pour représenter les types d'objets.",
+    "transformationsUnivers": "L'univers de simulation sera développé en Python avec Pygame. Il devra permettre de charger et lire les Beatmaps, d'afficher les objets, de représenter le curseur, de simuler les déplacements et les clics, de calculer les résultats d'une partie et de transmettre les récompenses à l'algorithme d'apprentissage.\n\nL'objectif est de faire jouer l'IA dans un environnement contrôlé sans devoir utiliser directement le client officiel de osu!.\n\nDes augmentations de données sont envisagées : miroir horizontal, miroir vertical, rotations et légères variations de positions. Elles devront conserver la cohérence temporelle et respecter les limites du terrain de jeu. La pertinence de chaque transformation devra être vérifiée pour ne pas modifier involontairement la difficulté ou rendre une Beatmap incohérente.",
+    "formatInformatiqueStructure": "Les Beatmaps seront conservées dans leur format source .osu, qui est un fichier texte structuré. Le programme extraira les informations nécessaires et pourra les convertir en structures de données internes.\n\nTypes de données :\n- Beatmaps : fichiers .osu.\n- Informations temporelles : temps des objets en millisecondes.\n- Positions : coordonnées numériques X/Y.\n- Types d'objets : cercles, sliders et spinners.\n- État du curseur : position, vitesse et trajectoire.\n- Résultats : score, précision, combo, erreurs et timing.\n- Visualisation : Pygame.\n\nUne structure interne par objet pourra contenir sa position, son temps, son type et, selon le type d'objet, les informations nécessaires à son suivi. Les valeurs d'exemple du document Markdown sont illustratives et ne proviennent pas d'une Beatmap réelle. Les images ne sont pas nécessaires dans la première version.",
+    "formatMathematiqueMatrices": "Les entrées numériques de l'IA comprendront notamment les coordonnées X/Y des objets, leurs temps, la position actuelle du curseur, la distance à la prochaine cible, le temps restant, ainsi que la vitesse et la direction du déplacement.\n\nLa distance entre deux positions peut être calculée par d = √((x₂ - x₁)² + (y₂ - y₁)²). La vitesse moyenne nécessaire peut être estimée par v = d / Δt, lorsque Δt est positif.\n\nExemple illustratif : position (250, 180), cible suivante (400, 300), temps disponible 150 ms. Ces nombres ne sont pas extraits d'une Beatmap réelle.\n\nLes coordonnées pourront être normalisées et adaptées à la fenêtre de jeu. Le temps pourra être représenté en millisecondes ou normalisé. Aucun reshape d'image n'est requis pour la version numérique de base. Les dimensions exactes des entrées et des tenseurs avant/après traitement restent à déterminer selon l'architecture du modèle. Une entrée visuelle en niveaux de gris (4 à 16 niveaux) est une possibilité future, mais elle n'est pas prévue comme entrée principale de la première version.\n\nLes annotations seront représentées par les coordonnées, les temps, les types d'objets et les actions du curseur. Les formats YOLO et COCO ne sont pas nécessaires. La méthode d'apprentissage n'est pas encore arrêtée : l'apprentissage par renforcement est une piste possible, tout comme une approche évolutionnaire ou génétique. La fonction de récompense pourrait tenir compte des objets réussis, du timing, des erreurs et de la qualité des déplacements. Ces éléments restent à expérimenter.",
+    "augmentationsCode": "Augmentations envisagées, non confirmées comme déjà implémentées :\n- Miroir horizontal : inversion des positions X dans les limites du terrain.\n- Miroir vertical : inversion des positions Y dans les limites du terrain.\n- Rotation : transformation des positions autour du centre du terrain, si la géométrie obtenue reste valide.\n- Variation de difficulté : entraînement sur des Beatmaps de difficultés variées.\n- Bruit de position : petites variations contrôlées, à utiliser avec prudence pour préserver la jouabilité.\n\nLes transformations devront préserver la chronologie et la cohérence des objets. Les scripts d'augmentation seront ajoutés au dépôt lorsqu'ils seront développés.",
+    "lienCodeScripts": "Dépôt GitHub : https://github.com/zzxnull/osu-intelligent/tree/main\nCode osu!py : https://github.com/zzxnull/osu-intelligent/tree/main/osu!py\nDossier Beatmaps : https://github.com/zzxnull/osu-intelligent/tree/main/osu!py/beatmaps\n\nLes liens désignent les emplacements du dépôt. La présence effective de scripts ou de Beatmaps dans ces dossiers doit être vérifiée au moment de la remise."
+  }
+}
