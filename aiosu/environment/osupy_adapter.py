@@ -37,12 +37,65 @@ class OsuPyAdapter:
         self.combo_scale = combo_scale
         self.miss_scale = miss_scale
 
-        # Observation:
-        # Cursor: 2
-        # Stats: 3
-        # Previous object: 7
-        # Upcoming objects: 5 * 7
-        # Total: 47
+        # ============================================================
+        # OBSERVATION STRUCTURE
+        # ============================================================
+        #
+        # Layout:
+        #
+        # [0:2]   Cursor position                  (2 values)
+        # [2:5]   Player statistics                (3 values)
+        # [5:12]  Previous hit object              (7 values)
+        # [12:47] Five upcoming hit objects        (5 * 7 values)
+        #
+        # ------------------------------------------------------------
+        # CURSOR POSITION [0:2]:
+        # 
+        # [0] Cursor X position, normalized to 0.0 - 1.0
+        # [1] Cursor Y position, normalized to 0.0 - 1.0
+        #
+        # ------------------------------------------------------------
+        # PLAYER STATISTICS [2:5]:
+        # 
+        # [2] Current combo, normalized by combo_scale
+        # [3] Current accuracy, normalized to 0.0 - 1.0
+        # [4] Total misses, normalized by miss_scale
+        #
+        # ------------------------------------------------------------
+        # PREVIOUS HIT OBJECT [5:12]
+        # Describes the most recently completed object:
+        # 
+        # [5]  Object X position, normalized to 0.0 - 1.0
+        # [6]  Object Y position, normalized to 0.0 - 1.0
+        # [7]  Object type:
+        #        0.0 = Empty / no object
+        #        0.5 = Circle
+        #        1.0 = Slider
+        # [8]  Time difference between object start and current time.
+        #      Negative values indicate an object from the past.
+        # [9]  Object end X position, normalized to 0.0 - 1.0 (For sliders)
+        # [10] Object end Y position, normalized to 0.0 - 1.0 (For sliders)
+        # [11] Object duration, normalized by time_scale (For sliders)
+        #
+        # ------------------------------------------------------------
+        # UPCOMING HIT OBJECTS [12:47]:
+        # 
+        # Contains information about the next five objects.
+        # Each object uses the same 7-value structure as above.
+        #
+        # Objects are ordered chronologically.
+        # Missing objects are represented by seven zeroes:
+        #
+        # Each object contains:
+        #   - Starting position (X, Y)
+        #   - Object type (circle or slider)
+        #   - Time until object starts
+        #   - Ending position (X, Y)
+        #   - Object duration
+        #
+        # ------------------------------------------------------------
+        # TOTAL: 2 + 3 + 7 + (5 * 7) = 47 VALUES
+        # ============================================================
 
         self.observation_size = 2 + 3 + 7 + (max_upcoming * 7)
 
