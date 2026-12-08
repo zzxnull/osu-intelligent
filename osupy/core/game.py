@@ -7,7 +7,7 @@ from pathlib import Path
 import pygame
 from audio.audio_manager import AudioManager
 
-from config.settings import WIDTH, HEIGHT, FPS, SCALE, BEATMAP_FOLDER
+from config.settings import WIDTH, HEIGHT, PLAY_WIDTH, PLAY_HEIGHT, FPS, SCALE, BEATMAP_FOLDER
 from core.game_state import GameState
 from core.beatmap import load_beatmap, get_difficulty, get_beatmap_length, get_beatmap_od
 from core.difficulty import calculate_pp
@@ -45,6 +45,9 @@ class Game:
         self.screen = pygame.display.set_mode((WIDTH, HEIGHT))
         pygame.display.set_caption("Python osu! Prototype")
         self.clock = pygame.time.Clock()
+
+        self.audio = AudioManager()
+        self.audio.load_sounds()
 
         self.renderer = Renderer()
         self.game_state = GameState()
@@ -335,10 +338,6 @@ class Game:
     # ------------------------------------------------------------------
 
     def run(self):
-        # Initialize AudioManager
-        self.audio = AudioManager()
-        self.audio.load_sounds()
-
         if self.autoplay_requested:
             self.load_beatmaps()
             self.start_autoplay()
@@ -456,38 +455,36 @@ class Game:
 
     def set_ai_input(self, x, y, key_z, key_x, current_time=None):
         """
-        Apply AI input for one simulation step.
+        Apply AI cursor and key input.
 
-        x, y:
-            Cursor position in unscaled beatmap coordinates.
-
-        key_z, key_x:
-            Current held state of each key.
-
-        A new press (False -> True) attempts a hit.
-        Holding either key keeps slider tracking active.
+        Coordinates are in unscaled beatmap coordinates.
+        key_z and key_x represent the current held state.
         """
 
-        # Update cursor position.
         self.aim(x, y)
 
-        # Convert inputs to booleans.
         key_z = bool(key_z)
         key_x = bool(key_x)
 
-        # Detect new presses independently.
-        if key_z and not self.held_inputs["z"]:
-            self.click(True, current_time)
+        # Detect whether either key was newly pressed.
+        new_press = (
+            (key_z and not self.held_inputs["z"])
+            or
+            (key_x and not self.held_inputs["x"])
+        )
 
-        if key_x and not self.held_inputs["x"]:
-            self.click(True, current_time)
-
-        # Store current key states for the next step.
+        # Update individual key states.
         self.held_inputs["z"] = key_z
         self.held_inputs["x"] = key_x
 
-        # Either key being held keeps slider tracking active.
+        # Either key can maintain slider tracking.
         self.input_held = key_z or key_x
+
+        # Register at most one hit per simulation step.
+        if new_press:
+            return self.click(True, current_time)
+
+        return False
 
     def _register_hit(self, x, y, current_time):
         """Shared hit judgement used by both human and external inputs."""
@@ -816,6 +813,17 @@ class Game:
         state.hit_window = map_data["hit_window"]
         state.current_map_name = map_name
 
+        self.input_x = WIDTH / (2 * SCALE)
+        self.input_y = HEIGHT / (2 * SCALE)
+        self.input_held = False
+
+        self.held_inputs = {
+            "mouse_left": False,
+            "mouse_right": False,
+            "z": False,
+            "x": False,
+        }
+
         state.score = 0
         state.combo = 0
         state.max_combo = 0
@@ -899,30 +907,33 @@ class Game:
     # Per-frame update
     # ------------------------------------------------------------------
 
-    def update(self, current_time):
+    # Simulation_only -> for AI inputs
+    def update(self, current_time, simulation_only=False):
         if self.game_state.state == "menu":
             if not self.game_state.beatmaps:
                 self.load_beatmaps()
 
         elif self.game_state.state == "playing":
-            # Start music
-            if not self.game_state.music_started:
-                if pygame.time.get_ticks() >= self.game_state.start_time:
-                    if self.audio.music_loaded:
-                        self.audio.play_music()
-                        self.game_state.music_started = True
-                    else:
-                        print("[Game] Music was not loaded!")
+            if not simulation_only:
+                # Start music
+                if not self.game_state.music_started:
+                    if pygame.time.get_ticks() >= self.game_state.start_time:
+                        if self.audio.music_loaded:
+                            self.audio.play_music()
+                            self.game_state.music_started = True
+                        else:
+                            print("[Game] Music was not loaded!")
 
             # Gameplay loop
             if not self.game_state.paused:
-                if self.game_state.settings["human_input"] == True:
+                if not simulation_only and self.game_state.settings["human_input"]:
                     self._poll_human_gameplay_input()
                     
                 self.update_sliders(current_time)
 
-                # Send data (slider) to audio manager for slide sound
-                self.audio.update_slider_audio(self.game_state)
+                if not simulation_only:
+                    # Send data (slider) to audio manager for slide sound
+                    self.audio.update_slider_audio(self.game_state)
 
                 for obj in self.game_state.objects:
                     if obj["hit"] or obj["miss"]:
@@ -952,7 +963,8 @@ class Game:
                 ):
                     self._finish_map()
 
-        pygame.mouse.set_visible(self.game_state.state != "playing")
+        if not simulation_only:
+            pygame.mouse.set_visible(self.game_state.state != "playing")
 
     def update_sliders(self, current_time):
         state = self.game_state

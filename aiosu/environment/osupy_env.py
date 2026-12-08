@@ -26,12 +26,16 @@ class OsuPyEnv(BaseGameEnv):
         # Fixed simulation timestep.
         # 120 updates per second = approximately 8.33 ms per step.
         self.simulation_dt = 1000.0 / simulation_rate
+        self.current_time = 0.0
 
     # ============================================================
     # RESET
     # ============================================================
 
     def _reset_game(self, seed=None, options=None):
+
+        # Reset current time
+        self.current_time = 0.0
 
         # Reset the game and load an episode/beatmap.
         self.game.reset(seed=seed, options=options)
@@ -50,34 +54,25 @@ class OsuPyEnv(BaseGameEnv):
     # ============================================================
 
     def _step_game(self, action):
-
-        # 1. Decode AI action
         x = float(action[0])
         y = float(action[1])
-
         key_z = bool(action[2] >= 0.5)
         key_x = bool(action[3] >= 0.5)
 
-        # 2. Apply AI input
         self.game.set_ai_input(
             x=x,
             y=y,
             key_z=key_z,
             key_x=key_x,
+            current_time=self.current_time
         )
 
-        # 3. Advance simulation
-        self.game.update_simulation(self.simulation_dt)
+        self.game.update(self.current_time, simulation_only=True)
 
-        # 4. Get updated game context
+        self.current_time += self.simulation_dt
+
         context = self.game.get_context()
-
-        # 5. Calculate reward
         reward = self.game.calculate_ai_reward()
-
-        # 6. Check episode completion
         terminated = self.game.is_finished()
 
-        info = {}
-
-        return context, reward, terminated, info
+        return context, reward, terminated, {}
