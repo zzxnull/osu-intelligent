@@ -454,6 +454,41 @@ class Game:
             self.input_x, self.input_y, float(current_time)
         )
 
+    def set_ai_input(self, x, y, key_z, key_x, current_time=None):
+        """
+        Apply AI input for one simulation step.
+
+        x, y:
+            Cursor position in unscaled beatmap coordinates.
+
+        key_z, key_x:
+            Current held state of each key.
+
+        A new press (False -> True) attempts a hit.
+        Holding either key keeps slider tracking active.
+        """
+
+        # Update cursor position.
+        self.aim(x, y)
+
+        # Convert inputs to booleans.
+        key_z = bool(key_z)
+        key_x = bool(key_x)
+
+        # Detect new presses independently.
+        if key_z and not self.held_inputs["z"]:
+            self.click(True, current_time)
+
+        if key_x and not self.held_inputs["x"]:
+            self.click(True, current_time)
+
+        # Store current key states for the next step.
+        self.held_inputs["z"] = key_z
+        self.held_inputs["x"] = key_x
+
+        # Either key being held keeps slider tracking active.
+        self.input_held = key_z or key_x
+
     def _register_hit(self, x, y, current_time):
         """Shared hit judgement used by both human and external inputs."""
         state = self.game_state
