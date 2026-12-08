@@ -47,7 +47,7 @@ class BaseGameEnv(gym.Env, ABC):
         self.action_space = gym.spaces.Box(
             low=0.0,
             high=1.0,
-            shape=(3,),
+            shape=(4,),
             dtype=np.float32,
         )
 

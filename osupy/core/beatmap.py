@@ -1,3 +1,4 @@
+from pathlib import Path
 from config.settings import DEFAULT_CS, DEFAULT_AR, DEFAULT_OD, COMBO_COLORS
 from core.difficulty import calculate_difficulty
 from core.hit_objects import create_circle, create_slider
@@ -68,6 +69,14 @@ def get_beatmap_od(filename):
 
 # Load map and object, applies speed modifier
 def load_beatmap(filename, game_state):
+    filename = Path(filename)
+
+    if not filename.is_absolute():
+        filename = Path(__file__).resolve().parents[1] / filename
+
+    if not filename.is_file():
+        raise FileNotFoundError(f"Beatmap not found: {filename}")
+
     speedModifier = game_state.settings["speed_modifier"]
     difficultyModifier = game_state.settings["difficulty_modifier"]
 

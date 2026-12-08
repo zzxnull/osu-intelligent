@@ -65,7 +65,7 @@ class OsuPyEnv(BaseGameEnv):
         context = get_game_context(
             self.game.game_state,
             self.current_time,
-            self.game.cursor_position
+            cursor_position=(0,0)
         )
 
         return context, {}
@@ -88,12 +88,20 @@ class OsuPyEnv(BaseGameEnv):
             current_time=self.current_time
         )
 
-        self.game.update(self.current_time, simulation_only=True)
+        self.game.update(
+            self.current_time,
+            simulation_only=True
+        )
 
         self.current_time += self.simulation_dt
 
-        context = self.game.get_context()
-        reward = self.game.calculate_ai_reward()
-        terminated = self.game.is_finished()
+        context = get_game_context(
+            self.game.game_state,
+            self.current_time,
+            cursor_position=(0,0)
+        )
+
+        reward = 0.0
+        terminated = self.game.is_map_finished(self.current_time)
 
         return context, reward, terminated, {}

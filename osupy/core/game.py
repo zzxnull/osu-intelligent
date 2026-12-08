@@ -39,15 +39,17 @@ class Game:
         playlist_name=None,
         settings_name=None,
         autoplay=False,
-        autoplay_config=None
+        autoplay_config=None,
+        enable_audio=True
     ):
         pygame.init()
         self.screen = pygame.display.set_mode((WIDTH, HEIGHT))
         pygame.display.set_caption("Python osu! Prototype")
         self.clock = pygame.time.Clock()
 
-        self.audio = AudioManager()
-        self.audio.load_sounds()
+        if enable_audio:
+            self.audio = AudioManager()
+            self.audio.load_sounds()
 
         self.renderer = Renderer()
         self.game_state = GameState()
@@ -760,6 +762,30 @@ class Game:
         self.reset_game(map_data, selected.stem)
         self._begin_song()
 
+    def is_map_finished(self, current_time):
+        objects = self.game_state.objects
+
+        # Find the end time of the final object.
+        last_object_end = max(
+            (
+                obj["end_time"]
+                if obj["type"] == "slider"
+                else obj["time"]
+            )
+            for obj in objects
+        ) if objects else 0
+
+        # Every object must have been hit or missed.
+        all_objects_resolved = all(
+            obj["hit"] or obj["miss"]
+            for obj in objects
+        )
+
+        return (
+            all_objects_resolved
+            and current_time >= last_object_end + 500
+        )
+
     def start_playlist_map(self, index):
         """Load a playlist entry directly, without showing the menu."""
         if index < 0 or index >= len(self.playlist_entries):
@@ -961,7 +987,9 @@ class Game:
                     all(obj["hit"] or obj["miss"] for obj in self.game_state.objects)
                     and current_time >= last_object_end + 500
                 ):
-                    self._finish_map()
+                    if self.is_map_finished(current_time):
+                        if not simulation_only:
+                            self._finish_map()
 
         if not simulation_only:
             pygame.mouse.set_visible(self.game_state.state != "playing")
