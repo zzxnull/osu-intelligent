@@ -1,17 +1,5 @@
-import sys
-from pathlib import Path
 import numpy as np
 from gymnasium import spaces
-
-# Find osu-intelligent/
-ROOT_DIR = Path(__file__).resolve().parents[2]
-
-# Add osupy/ to Python's import paths
-OSUPY_DIR = ROOT_DIR / "osupy"
-sys.path.insert(0, str(OSUPY_DIR))
-
-# Import the actual game context function
-from core.game_context import get_game_context
 
 class OsuPyAdapter:
     """

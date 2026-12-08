@@ -2,6 +2,20 @@
 import numpy as np
 from environment.base_env import BaseGameEnv
 
+# Import osupy/core/game_context
+import sys
+from pathlib import Path
+
+# Find osu-intelligent/
+ROOT_DIR = Path(__file__).resolve().parents[2]
+
+# Add osupy/ to Python's import paths
+OSUPY_DIR = ROOT_DIR / "osupy"
+sys.path.insert(0, str(OSUPY_DIR))
+
+# Import the actual game context function
+from core.game_context import get_game_context
+
 class OsuPyEnv(BaseGameEnv):
     """
     Gymnasium environment for training an AI to play OsuPy.
@@ -33,21 +47,28 @@ class OsuPyEnv(BaseGameEnv):
     # ============================================================
 
     def _reset_game(self, seed=None, options=None):
-
-        # Reset current time
         self.current_time = 0.0
 
-        # Reset the game and load an episode/beatmap.
-        self.game.reset(seed=seed, options=options)
+        options = options or {}
 
-        # [FORCE, even if settings preset take care of it] Disable human keyboard/mouse input
+        map_data = options["map_data"]
+        map_name = options.get("map_name", "Training Map")
+
+        self.game.reset_game(map_data, map_name)
+
         self.game.game_state.settings["human_input"] = False
 
-        context = self.game.get_context()
+        # Start gameplay without the normal music/countdown system.
+        self.game.game_state.state = "playing"
+        self.game.game_state.music_started = True
 
-        info = {}
+        context = get_game_context(
+            self.game.game_state,
+            self.current_time,
+            self.game.cursor_position
+        )
 
-        return context, info
+        return context, {}
 
     # ============================================================
     # STEP
