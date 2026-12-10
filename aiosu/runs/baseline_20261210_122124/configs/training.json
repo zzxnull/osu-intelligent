@@ -1,0 +1,26 @@
+{
+    "name": "baseline",
+
+    "map_path": "osupy/beatmaps/Foreground Eclipse - From Under Cover (Caught Up In A Love Song) [Akitoshi's Extreme].txt",
+
+    "agent_config": "agents/configs/default.json",
+    "reward_config": "rewards/baseline.json",
+
+    "simulation_rate": 120,
+
+    "total_timesteps": 250000,
+    "checkpoint_frequency": 50000,
+
+    "seed": 42,
+
+    "ppo": {
+        "learning_rate": 0.0003,
+        "n_steps": 2048,
+        "batch_size": 64,
+        "n_epochs": 10,
+        "gamma": 0.99,
+        "gae_lambda": 0.95,
+        "clip_range": 0.2,
+        "ent_coef": 0.01
+    }
+}

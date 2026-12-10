@@ -1,0 +1,8 @@
+{
+    "name": "baseline",
+    "created_at": "2026-12-10T12:21:24.695587",
+    "agent": "Default Agent",
+    "reward_profile": "Baseline - Hit Quality",
+    "total_timesteps": 10000,
+    "parent_checkpoint": null
+}
