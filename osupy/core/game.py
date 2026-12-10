@@ -40,12 +40,16 @@ class Game:
         settings_name=None,
         autoplay=False,
         autoplay_config=None,
-        enable_audio=True
+        enable_audio=True,
+        enable_display=True
     ):
         pygame.display.init()
         pygame.font.init()
-        self.screen = pygame.display.set_mode((WIDTH, HEIGHT))
-        pygame.display.set_caption("Python osu! Prototype")
+        self.screen = None
+
+        if enable_display:
+            self.enable_display()
+
         self.clock = pygame.time.Clock()
 
         self.audio = AudioManager(enabled=enable_audio)
@@ -1027,7 +1031,17 @@ class Game:
     # Rendering
     # ------------------------------------------------------------------
 
+    def enable_display(self):
+        if self.screen is not None:
+            return
+
+        self.screen = pygame.display.set_mode((WIDTH, HEIGHT))
+        pygame.display.set_caption("osu!py")
+
     def render(self, current_time):
+        if self.screen is None:
+            return
+
         if self.game_state.state == "menu":
             draw_menu(self.screen, self.renderer, self.game_state)
 

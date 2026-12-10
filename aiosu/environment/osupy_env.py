@@ -1,5 +1,6 @@
 # ai/environment/osupy_env.py
 import numpy as np
+import pygame
 from environment.base_env import BaseGameEnv
 
 # Import osupy/core/game_context
@@ -29,18 +30,38 @@ class OsuPyEnv(BaseGameEnv):
         adapter,
         simulation_rate=120,
         max_episode_steps=100000,
+        render_mode=None,
+        render_interval=1
     ):
         super().__init__(
             adapter=adapter,
             max_episode_steps=max_episode_steps,
         )
 
+        if simulation_rate < 0:
+            raise ValueError("simulation_rate must be positive")
+        if max_episode_steps < 1:
+            raise ValueError("max_episode_steps must be at least 1")
+        if render_mode not in (None, "realtime", "fast"):
+            raise ValueError(f"Unsupported render mode: {render_mode}")
+        if render_interval < 1:
+            raise ValueError("render_interval must be at least 1")
+
         self.game = game
+        self.render_mode = render_mode
+        self.render_interval = render_interval
+
+        if self.render_mode is not None:
+            self.game.enable_display()
 
         # Fixed simulation timestep.
         # 120 updates per second = approximately 8.33 ms per step.
+        self.simulation_rate = simulation_rate
         self.simulation_dt = 1000.0 / simulation_rate
         self.current_time = 0.0
+
+        self.render_clock = pygame.time.Clock()
+        self.step_count = 0
 
     # ============================================================
     # RESET
@@ -48,6 +69,7 @@ class OsuPyEnv(BaseGameEnv):
 
     def _reset_game(self, seed=None, options=None):
         self.current_time = 0.0
+        self.step_count = 0
 
         options = options or {}
 
@@ -75,6 +97,9 @@ class OsuPyEnv(BaseGameEnv):
     # ============================================================
 
     def _step_game(self, action):
+        if self.render_mode == "realtime":
+            self.render_clock.tick(self.simulation_rate)
+
         # Convert normalized AI coordinates to playfield coordinates
         x = float(action[0]) * 512
         y = float(action[1]) * 384
@@ -92,6 +117,7 @@ class OsuPyEnv(BaseGameEnv):
 
         self.game.update(self.current_time, simulation_only=True)
         self.current_time += self.simulation_dt
+        self.step_count += 1
 
         context = get_game_context(
             self.game.game_state,
@@ -102,4 +128,23 @@ class OsuPyEnv(BaseGameEnv):
         reward = 0.0
         terminated = self.game.is_map_finished(self.current_time)
 
+        # Handle window events every step, even when skipping renders
+        if self.render_mode is not None:
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    self.game.running = False
+
+            # Render only every N steps
+            if self.step_count % self.render_interval == 0:
+                self.game.render(self.current_time)
+
         return context, reward, terminated, {}
+
+    # ============================================================
+    # RENDER
+    # ============================================================
+
+    def render(self):
+        if self.render_mode is None:
+            return
+        self.game.render(self.current_time)
