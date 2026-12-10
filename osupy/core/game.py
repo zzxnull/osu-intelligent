@@ -1139,7 +1139,11 @@ class Game:
 
         elif self.game_state.state == "playing":
             draw_gameplay(
-                self.screen, self.renderer, self.game_state, current_time
+                self.screen,
+                self.renderer,
+                self.game_state,
+                current_time,
+                (self.input_x, self.input_y)
             )
 
         elif self.game_state.state == "results":

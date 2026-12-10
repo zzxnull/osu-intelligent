@@ -234,7 +234,7 @@ def draw_ur_bar(screen, renderer, game_state, current_real_ticks):
         screen.blit(ur_text, (center_x - ur_text.get_width() // 2, bar_y - 22))
 
 # Draw gameplay screen
-def draw_gameplay(screen, renderer, game_state, current_time):
+def draw_gameplay(screen, renderer, game_state, current_time, cursor_position):
     screen.fill(BG)
 
     if current_time < 0:
@@ -309,3 +309,5 @@ def draw_gameplay(screen, renderer, game_state, current_time):
     
     if game_state.settings["human_input"] == True:
         draw_cursor(screen)
+    else:
+        draw_cursor(screen, (cursor_position[0], cursor_position[1]))

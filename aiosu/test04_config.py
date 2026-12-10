@@ -1,7 +1,7 @@
 from pathlib import Path
 import copy
 
-from config.agent_config import (
+from agent_config.agent_config import (
     load_agent_config,
     validate_agent_config
 )

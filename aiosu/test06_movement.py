@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from analysis.movement_analyzer import MovementAnalyzer
-from config.agent_config import load_agent_config
+from agent_config.agent_config import load_agent_config
 
 
 ROOT_DIR = Path(__file__).resolve().parent
