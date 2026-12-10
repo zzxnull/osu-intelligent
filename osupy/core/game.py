@@ -7,7 +7,7 @@ from pathlib import Path
 import pygame
 from audio.audio_manager import AudioManager
 
-from config.settings import WIDTH, HEIGHT, PLAY_WIDTH, PLAY_HEIGHT, FPS, SCALE, BEATMAP_FOLDER
+from config.settings import WIDTH, HEIGHT, FPS, SCALE, BEATMAP_FOLDER
 from core.game_state import GameState
 from core.beatmap import load_beatmap, get_difficulty, get_beatmap_length, get_beatmap_od
 from core.difficulty import calculate_pp
@@ -42,13 +42,14 @@ class Game:
         autoplay_config=None,
         enable_audio=True
     ):
-        pygame.init()
+        pygame.display.init()
+        pygame.font.init()
         self.screen = pygame.display.set_mode((WIDTH, HEIGHT))
         pygame.display.set_caption("Python osu! Prototype")
         self.clock = pygame.time.Clock()
 
+        self.audio = AudioManager(enabled=enable_audio)
         if enable_audio:
-            self.audio = AudioManager()
             self.audio.load_sounds()
 
         self.renderer = Renderer()

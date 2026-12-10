@@ -75,8 +75,10 @@ class OsuPyEnv(BaseGameEnv):
     # ============================================================
 
     def _step_game(self, action):
-        x = float(action[0])
-        y = float(action[1])
+        # Convert normalized AI coordinates to playfield coordinates
+        x = float(action[0]) * 512
+        y = float(action[1]) * 384
+
         key_z = bool(action[2] >= 0.5)
         key_x = bool(action[3] >= 0.5)
 
@@ -88,17 +90,13 @@ class OsuPyEnv(BaseGameEnv):
             current_time=self.current_time
         )
 
-        self.game.update(
-            self.current_time,
-            simulation_only=True
-        )
-
+        self.game.update(self.current_time, simulation_only=True)
         self.current_time += self.simulation_dt
 
         context = get_game_context(
             self.game.game_state,
             self.current_time,
-            cursor_position=(0,0)
+            (self.game.input_x, self.game.input_y)
         )
 
         reward = 0.0

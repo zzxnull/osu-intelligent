@@ -7,7 +7,28 @@ import os
 
 class AudioManager:
 
-    def __init__(self):
+    def __init__(self, enabled=True):
+        self.enabled = enabled
+
+        # Music state
+        self.music_loaded = False
+        self.music_data = None
+        self.music_sample_rate = None
+        self.music_speed = 1.0
+        self.music_temp_path = None
+
+        # Sounds
+        self.circle_sound = None
+        self.slider_sound = None
+
+        # Volumes
+        self.music_volume = 0.5
+        self.hitsound_volume = 0.5
+
+        # No audio initialization needed for AI
+        if not self.enabled:
+            return
+
         # Initialize mixer if necessary
         if not pygame.mixer.get_init():
             pygame.mixer.init(
@@ -17,13 +38,6 @@ class AudioManager:
                 buffer=1024
             )
 
-        # Music related inits
-        self.music_loaded = False
-        self.music_data = None
-        self.music_sample_rate = None
-        self.music_speed = 1.0
-        self.music_temp_path = None
-        
         pygame.mixer.set_num_channels(16)
 
         # Channel 0: slider loop
@@ -35,13 +49,10 @@ class AudioManager:
             for i in range(1, 16)
         ]
 
-        self.circle_sound = None
-        self.slider_sound = None
-
-        self.music_volume = 0.5
-        self.hitsound_volume = 0.5
-
     def load_sounds(self):
+        if not self.enabled:
+            return False
+
         self.circle_sound = pygame.mixer.Sound(
             "assets/audio/hitsounds/normal-hit.wav"
         )
@@ -52,6 +63,8 @@ class AudioManager:
 
         self.circle_sound.set_volume(self.hitsound_volume)
         self.slider_sound.set_volume(self.hitsound_volume)
+
+        return True
 
     # --------------------
     # MUSIC
@@ -100,7 +113,7 @@ class AudioManager:
         Music playback remains compatible with pygame.mixer.music.
         """
 
-        if self.music_data is None:
+        if self.music_data is None or not self.enabled:
             return False
 
         try:
@@ -156,7 +169,7 @@ class AudioManager:
 
 
     def load_music(self, music_name, speed=1.0):
-        if not music_name:
+        if not music_name or not self.enabled:
             self.music_loaded = False
             return False
 
@@ -200,7 +213,7 @@ class AudioManager:
 
 
     def play_music(self):
-        if not getattr(self, "music_loaded", False):
+        if not getattr(self, "music_loaded", False) or not self.enabled:
             return
 
         try:
@@ -210,7 +223,7 @@ class AudioManager:
 
 
     def pause_music(self):
-        if not getattr(self, "music_loaded", False):
+        if not getattr(self, "music_loaded", False) or not self.enabled:
             return
 
         try:
@@ -220,7 +233,7 @@ class AudioManager:
 
 
     def resume_music(self):
-        if not getattr(self, "music_loaded", False):
+        if not getattr(self, "music_loaded", False) or not self.enabled:
             return
 
         try:
@@ -230,7 +243,7 @@ class AudioManager:
 
 
     def stop_music(self):
-        if not getattr(self, "music_loaded", False):
+        if not getattr(self, "music_loaded", False) or not self.enabled:
             return
 
         try:
@@ -243,7 +256,7 @@ class AudioManager:
     # --------------------
 
     def play_circle(self):
-        if not self.circle_sound:
+        if not self.circle_sound or not self.enabled:
             return
 
         for channel in self.hitsound_channels:
@@ -259,6 +272,9 @@ class AudioManager:
     # --------------------
 
     def update_slider_audio(self, game_state):
+        if not self.enabled:
+            return
+
         tracking_slider = any(
             obj["type"] == "slider"
             and obj.get("started", False)
@@ -279,6 +295,8 @@ class AudioManager:
                 self.slide_channel.stop()
 
     def stop_slider_audio(self):
+        if not self.enabled:
+            return
         self.slide_channel.stop()
 
     # --------------------
@@ -286,6 +304,9 @@ class AudioManager:
     # --------------------
 
     def stop_all(self):
+        if not self.enabled:
+            return
+        
         self.stop_slider_audio()
         self.stop_music()
 
