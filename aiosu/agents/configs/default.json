@@ -1,0 +1,19 @@
+{
+    "version": 1,
+    "name": "Default Agent",
+
+    "movement": {
+        "aim_style": "balanced",
+        "max_cursor_speed": 1800.0,
+        "max_acceleration": 8000.0,
+        "max_jerk": 40000.0,
+        "turn_preference": 0.0,
+        "cursor_activity": 0.5
+    },
+
+    "tapping": {
+        "style": "adaptive",
+        "max_kps": 10.0,
+        "alternation_preference": 0.5
+    }
+}
