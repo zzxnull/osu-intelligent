@@ -59,6 +59,7 @@ class Game:
         self.renderer = Renderer()
         self.game_state = GameState()
         self.running = True
+        self.events = []
 
         # Logical input state. Coordinates are in beatmap/game coordinates,
         # not scaled display coordinates.
@@ -421,6 +422,23 @@ class Game:
         self.game_state.beatmaps.sort(key=lambda item: item["difficulty"])
 
     # ------------------------------------------------------------------
+    # Gameplay events
+    # ------------------------------------------------------------------
+
+    def emit_event(self, event_type, **data):
+        """Record a gameplay event for external systems."""
+        self.events.append({
+            "type": event_type,
+            **data
+        })
+
+    def get_events(self):
+        """Return pending events and clear the queue."""
+        events = self.events
+        self.events = []
+        return events
+
+    # ------------------------------------------------------------------
     # Reusable gameplay input API
     # ------------------------------------------------------------------
 
@@ -473,6 +491,21 @@ class Game:
         key_z = bool(key_z)
         key_x = bool(key_x)
 
+        # For AI play event
+        if key_z != self.held_inputs["z"]:
+            self.emit_event(
+                "key_press" if key_z else "key_release",
+                key="z",
+                time=current_time
+            )
+
+        if key_x != self.held_inputs["x"]:
+            self.emit_event(
+                "key_press" if key_x else "key_release",
+                key="x",
+                time=current_time
+            )
+
         # Detect whether either key was newly pressed.
         new_press = (
             (key_z and not self.held_inputs["z"])
@@ -497,7 +530,7 @@ class Game:
         """Shared hit judgement used by both human and external inputs."""
         state = self.game_state
 
-        for obj in state.objects:
+        for object_index, obj in enumerate(state.objects):
             if obj["hit"] or obj["miss"]:
                 continue
 
@@ -518,6 +551,10 @@ class Game:
                 obj["started"] = True
                 obj["tracking"] = True
                 self.audio.play_circle()
+
+                # For AI play event
+                obj["tracking_samples"] = 0
+                obj["tracking_successes"] = 0
             else:
                 obj["hit"] = True
                 self.audio.play_circle()
@@ -540,6 +577,16 @@ class Game:
             state.score += int(base_points * combo_multiplier)
             state.combo += 1
             state.max_combo = max(state.max_combo, state.combo)
+
+            # Create data event
+            self.emit_event(
+                "slider_start" if obj["type"] == "slider" else "circle_hit",
+                object_index=object_index,
+                result=base_points,
+                timing_error=signed_error,
+                time=current_time
+            )
+            
             return True
 
         return False
@@ -844,6 +891,8 @@ class Game:
         state.hit_window = map_data["hit_window"]
         state.current_map_name = map_name
 
+        self.events.clear()
+
         self.input_x = WIDTH / (2 * SCALE)
         self.input_y = HEIGHT / (2 * SCALE)
         self.input_held = False
@@ -966,7 +1015,7 @@ class Game:
                     # Send data (slider) to audio manager for slide sound
                     self.audio.update_slider_audio(self.game_state)
 
-                for obj in self.game_state.objects:
+                for object_index, obj in enumerate(self.game_state.objects):
                     if obj["hit"] or obj["miss"]:
                         continue
 
@@ -979,6 +1028,12 @@ class Game:
                         obj["miss"] = True
                         self.game_state.combo = 0
                         self.game_state.misses += 1
+                        self.emit_event(
+                            "object_miss",
+                            object_index=object_index,
+                            object_type=obj["type"],
+                            time=current_time
+                        )
 
                 if self.game_state.objects:
                     last_object_end = max(
@@ -1019,13 +1074,37 @@ class Game:
                 and distance <= state.circle_radius * 2.0
             )
 
+            obj["tracking_samples"] += 1
+            if obj["tracking"]:
+                obj["tracking_successes"] += 1
+
             if current_time >= obj["end_time"]:
+                samples = obj["tracking_samples"]
+                successes = obj["tracking_successes"]
+                tracking_quality = (
+                    successes / samples if samples > 0 else 0.0
+                )
+
                 if obj["tracking"]:
                     obj["hit"] = True
+
+                    self.emit_event(
+                        "slider_complete",
+                        object_index=state.objects.index(obj),
+                        tracking_quality=tracking_quality,
+                        time=current_time
+                    )
                 else:
                     obj["miss"] = True
                     state.misses += 1
                     state.combo = 0
+
+                    self.emit_event(
+                        "slider_break",
+                        object_index=state.objects.index(obj),
+                        tracking_quality=tracking_quality,
+                        time=current_time
+                    )
 
     # ------------------------------------------------------------------
     # Rendering
