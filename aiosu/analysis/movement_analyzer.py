@@ -29,6 +29,9 @@ class MovementAnalyzer:
 
     def reset(self):
 
+        self.previous_target_id = None
+        self.previous_target_distance = None
+
         self.previous_position = None
         self.previous_velocity = None
         self.previous_acceleration = None
@@ -123,6 +126,50 @@ class MovementAnalyzer:
             )
 
             self.aim_distances.append(distance)
+
+    # --------------------------------------------------
+    # AIM PROGRESS
+    # --------------------------------------------------
+
+    def update_aim_progress(self, position, target_position, target_id):
+        """
+        Rewards movement toward the current target.
+
+        Returns a small positive reward when getting closer,
+        and a negative reward when moving farther away.
+        """
+
+        if target_position is None:
+            self.previous_target_id = None
+            self.previous_target_distance = None
+            return 0.0
+
+        x, y = position
+        tx, ty = target_position
+
+        distance = math.hypot(x - tx, y - ty)
+
+        # A new target should establish a baseline,
+        # not generate an artificial reward.
+        if target_id != self.previous_target_id:
+            self.previous_target_id = target_id
+            self.previous_target_distance = distance
+            return 0.0
+
+        if self.previous_target_distance is None:
+            self.previous_target_distance = distance
+            return 0.0
+
+        distance_change = (
+            self.previous_target_distance - distance
+        )
+
+        self.previous_target_distance = distance
+
+        progress = distance_change / max(self.target_tolerance, 1.0)
+
+        # Keep individual rewards small.
+        return max(-0.05, min(progress * 0.05, 0.05))
 
     # --------------------------------------------------
     # TAPPING EVENTS

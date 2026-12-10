@@ -28,10 +28,11 @@ class OsuPyEnv(BaseGameEnv):
         self,
         game,
         adapter,
-        simulation_rate=120,
+        simulation_rate=60,
         max_episode_steps=100000,
         render_mode=None,
-        render_interval=1
+        render_interval=1,
+        training_mode="standard"
     ):
         super().__init__(
             adapter=adapter,
@@ -46,10 +47,14 @@ class OsuPyEnv(BaseGameEnv):
             raise ValueError(f"Unsupported render mode: {render_mode}")
         if render_interval < 1:
             raise ValueError("render_interval must be at least 1")
+        if training_mode not in ("standard", "relax"):
+            raise ValueError(f"Unsupported training mode: {training_mode}")
 
         self.game = game
         self.render_mode = render_mode
         self.render_interval = render_interval
+        self.training_mode = training_mode
+        self.relax_release_next_step = False
 
         if self.render_mode is not None:
             self.game.enable_display()
@@ -70,6 +75,7 @@ class OsuPyEnv(BaseGameEnv):
     def _reset_game(self, seed=None, options=None):
         self.current_time = 0.0
         self.step_count = 0
+        self.relax_release_next_step = False
 
         options = options or {}
 
@@ -93,6 +99,30 @@ class OsuPyEnv(BaseGameEnv):
         return context, {}
 
     # ============================================================
+    # RELAX
+    # ============================================================
+
+    def _get_relax_input(self, x, y):
+        state = self.game.game_state
+
+        if self.relax_release_next_step:
+            self.relax_release_next_step = False
+            return False, False
+
+        for obj in state.objects:
+            if obj["hit"] or obj["miss"]:
+                continue
+
+            if obj["type"] == "slider":
+                continue
+
+            if abs(self.current_time - obj["time"]) <= self.simulation_dt / 2:
+                self.relax_release_next_step = True
+                return True, False
+
+        return False, False
+
+    # ============================================================
     # STEP
     # ============================================================
 
@@ -100,12 +130,16 @@ class OsuPyEnv(BaseGameEnv):
         if self.render_mode == "realtime":
             self.render_clock.tick(self.simulation_rate)
 
-        # Convert normalized AI coordinates to playfield coordinates
-        x = float(action[0]) * 512
-        y = float(action[1]) * 384
+        # Convert [-1, 1] into playfield coordinates.
+        x = (float(action[0]) + 1.0) * 0.5 * 512
+        y = (float(action[1]) + 1.0) * 0.5 * 384
 
-        key_z = bool(action[2] >= 0.5)
-        key_x = bool(action[3] >= 0.5)
+        # Convert continuous outputs into key states.
+        if self.training_mode == "relax":
+            key_z, key_x = self._get_relax_input(x, y)
+        else:
+            key_z = bool(action[2] > 0.0)
+            key_x = bool(action[3] > 0.0)
 
         self.game.set_ai_input(
             x=x,

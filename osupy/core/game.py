@@ -1143,7 +1143,8 @@ class Game:
                 self.renderer,
                 self.game_state,
                 current_time,
-                (self.input_x, self.input_y)
+                (self.input_x, self.input_y),
+                self.held_inputs
             )
 
         elif self.game_state.state == "results":

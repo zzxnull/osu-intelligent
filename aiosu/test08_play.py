@@ -33,7 +33,7 @@ from environment.osupy_env import OsuPyEnv
 MODEL_PATH = (
     AI_DIR
     / "runs"
-    / "baseline_20261210_122124"
+    / "baseline_20261210_162713"
     / "final_model.zip"
 )
 
@@ -41,7 +41,7 @@ MAP_PATH = (
     ROOT_DIR
     / "osupy"
     / "beatmaps"
-    / "Foreground Eclipse - From Under Cover (Caught Up In A Love Song) [Akitoshi's Extreme].txt"
+    / "Komiya Mao - (can you) understand me [easy].txt"
 )
 
 SIMULATION_RATE = 120
@@ -87,7 +87,7 @@ def main():
         }
     )
 
-    print("AI is playing! Close the game window to stop.")
+    print("AI is playing! CTRL+C to end the simulation.")
 
     try:
 

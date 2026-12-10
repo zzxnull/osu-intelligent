@@ -104,6 +104,46 @@ class RewardManager:
         self.combo = 0
 
     # --------------------------------------------------
+    # GET / SET
+    # --------------------------------------------------
+
+    def get_aim_target(self):
+        """
+        Returns (target_position, target_id).
+
+        Only selects the next unresolved object.
+        Active sliders do not receive aim-progress rewards.
+        """
+
+        current_time = self.env.unwrapped.current_time
+        objects = self.game.game_state.objects
+
+        for index, obj in enumerate(objects):
+
+            if obj.get("hit", False) or obj.get("miss", False):
+                continue
+
+            # An active slider is handled by slider tracking.
+            if obj["type"] == "slider" and obj.get("started", False):
+                return None, None
+
+            # Don't encourage chasing objects too far in advance.
+            time_until = obj["time"] - current_time
+
+            if time_until > 1000:
+                return None, None
+
+            # Circle or slider starting position.
+            target_position = (
+                obj["x"],
+                obj["y"]
+            )
+
+            return target_position, index
+
+        return None, None
+
+    # --------------------------------------------------
     # EVENT REWARDS
     # --------------------------------------------------
 
@@ -173,7 +213,7 @@ class RewardManager:
 
             quality = max(
                 0.0,
-                min(event.get("quality", 0.0), 1.0)
+                min(event.get("tracking_quality", 0.0), 1.0)
             )
 
             # Convert quality from [0, 1] to [-1, 1].

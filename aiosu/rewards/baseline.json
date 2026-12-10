@@ -23,7 +23,7 @@
             "weight": 0.5
         },
         "aim_precision": {
-            "enabled": false,
+            "enabled": true,
             "weight": 0.5
         },
         "movement_smoothness": {

@@ -1,8 +1,10 @@
 # MOI :D, fichiers audio et images lourds sont eviter dans le git, et doubles et peu importefsdfdsf
-/py!porter/osu!_maps
-/py!porter/osu!py_maps
+/pyporter/osu!_maps
+/pyporter/osu!py_maps
 
-/osu!py/assets/audio/music
+/osupy/assets/audio/music
+
+/aiosu/runs
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

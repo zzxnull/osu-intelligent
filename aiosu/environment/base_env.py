@@ -45,7 +45,7 @@ class BaseGameEnv(gym.Env, ABC):
         #   >= 0.5 = Pressed
 
         self.action_space = gym.spaces.Box(
-            low=0.0,
+            low=-1.0,
             high=1.0,
             shape=(4,),
             dtype=np.float32,
@@ -94,7 +94,7 @@ class BaseGameEnv(gym.Env, ABC):
         # Ensure action has the correct format.
         action = np.asarray(action, dtype=np.float32)
 
-        action = np.clip(action, 0.0, 1.0)
+        action = np.clip(action, -1.0, 1.0)
 
         # Execute one simulation step in the game.
         context, reward, terminated, info = self._step_game(action)

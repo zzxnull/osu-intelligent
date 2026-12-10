@@ -32,7 +32,7 @@ from environment.osupy_env import OsuPyEnv
 
 from agent_config.agent_config import load_agent_config
 from rewards.reward_manager import RewardManager
-
+from analysis.movement_analyzer import MovementAnalyzer
 
 TRAINING_CONFIG_PATH = AI_DIR / "training" / "default.json"
 
@@ -145,9 +145,12 @@ class RewardWrapper(gym.Wrapper):
         self.reward_manager = reward_manager
         self.game = game
 
+        self.movement_analyzer = MovementAnalyzer()
+
     def reset(self, *, seed=None, options=None):
 
         self.reward_manager.reset()
+        self.movement_analyzer.reset()
 
         return self.env.reset(
             seed=seed,
@@ -155,24 +158,93 @@ class RewardWrapper(gym.Wrapper):
         )
 
     def step(self, action):
-
         observation, _, terminated, truncated, info = (
             self.env.step(action)
         )
 
-        # Prefer events already supplied through info.
-        # Otherwise, drain the game's event queue.
+        # ----------------------------------------------
+        # COLLECT EVENTS
+        # ----------------------------------------------
+
         events = info.get("events")
 
         if events is None:
             events = self.game.get_events()
 
+        # ----------------------------------------------
+        # CURSOR AND TIME
+        # ----------------------------------------------
+
+        position = (
+            self.game.input_x,
+            self.game.input_y
+        )
+
+        current_time = self.env.unwrapped.current_time
+
+        # ----------------------------------------------
+        # TARGET SELECTION
+        # ----------------------------------------------
+
+        target_position, target_id = self.get_aim_target()
+
+        # ----------------------------------------------
+        # MOVEMENT ANALYSIS
+        # ----------------------------------------------
+
+        self.movement_analyzer.update(
+            position=position,
+            current_time=current_time,
+            target_position=target_position
+        )
+
+        self.movement_analyzer.process_events(events)
+
+        # ----------------------------------------------
+        # AIM PROGRESS
+        # ----------------------------------------------
+
+        aim_progress = self.movement_analyzer.update_aim_progress(
+            position=position,
+            target_position=target_position,
+            target_id=target_id
+        )
+
+        # ----------------------------------------------
+        # EVENT REWARDS
+        # ----------------------------------------------
+
         reward, breakdown = self.reward_manager.calculate(events)
+
+        # Add per-step aim progress using the existing
+        # aim_precision objective's configured weight.
+        previous_aim_reward = breakdown["aim_precision"]
+
+        self.reward_manager.add_reward(
+            breakdown,
+            "aim_precision",
+            aim_progress
+        )
+
+        reward += breakdown["aim_precision"] - previous_aim_reward
+
+        # ----------------------------------------------
+        # INFO
+        # ----------------------------------------------
 
         info = dict(info)
 
         info["events"] = events
         info["reward_breakdown"] = breakdown
+        info["aim_progress"] = aim_progress
+
+        if self.env.unwrapped.step_count % 120 == 0:
+            print(
+                f"Time: {current_time:.0f}ms | "
+                f"Aim: {aim_progress:+.4f} | "
+                f"Target: {target_id} | "
+                f"Reward: {reward:+.4f}"
+            )
 
         return (
             observation,
@@ -182,6 +254,25 @@ class RewardWrapper(gym.Wrapper):
             info
         )
 
+    def get_aim_target(self):
+
+        current_time = self.env.unwrapped.current_time
+        objects = self.game.game_state.objects
+
+        for index, obj in enumerate(objects):
+
+            if obj.get("hit", False) or obj.get("miss", False):
+                continue
+
+            if obj["type"] == "slider" and obj.get("started", False):
+                return None, None
+
+            if obj["time"] - current_time > 1000:
+                return None, None
+
+            return (obj["x"], obj["y"]), index
+
+        return None, None
 
 # --------------------------------------------------
 # ENVIRONMENT CREATION
@@ -209,7 +300,8 @@ def create_environment(config, reward_manager, log_path):
         adapter=adapter,
         simulation_rate=config["simulation_rate"],
         render_mode=None,
-        render_interval=1
+        render_interval=1,
+        training_mode="relax"
     )
 
     map_data = load_beatmap(
@@ -393,7 +485,10 @@ def main():
     # START TRAINING
     # --------------------------------------------------
 
-    print("\nStarting training...\n")
+    print("\nStarting training...")
+    print("Press CTRL+C to stop and save the model.\n")
+
+    interrupted = False
 
     try:
 
@@ -403,19 +498,33 @@ def main():
             reset_num_timesteps=args.resume is None
         )
 
-        # Final checkpoint
+    except KeyboardInterrupt:
+
+        interrupted = True
+
+        print("\n\nTraining interrupted by user.")
+        print("Saving current model...")
+
+    finally:
+
+        # Save model whether training finished or was interrupted.
         final_path = run_dir / "final_model"
 
         model.save(str(final_path))
 
         print("\n========================================")
-        print("TRAINING FINISHED")
+
+        if interrupted:
+            print("TRAINING INTERRUPTED")
+        else:
+            print("TRAINING FINISHED")
+
         print("========================================")
 
         print(f"Model saved: {final_path}.zip")
         print(f"Experiment: {run_dir}")
 
-    finally:
+        print(f"Timesteps completed: {model.num_timesteps:,}")
 
         env.close()
 

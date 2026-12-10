@@ -233,8 +233,73 @@ def draw_ur_bar(screen, renderer, game_state, current_real_ticks):
         ur_text = renderer.small_font.render(f"UR: {ur_value:.1f}", True, GRAY)
         screen.blit(ur_text, (center_x - ur_text.get_width() // 2, bar_y - 22))
 
+def draw_key_overlay(screen, renderer, game_state, held_inputs):
+    """
+    Draw an osu!-style key overlay showing currently held inputs.
+    """
+
+    keys = [
+        ("M1", "mouse_left"),
+        ("M2", "mouse_right"),
+        ("K1", "z"),
+        ("K2", "x"),
+    ]
+
+    box_size = 42
+    spacing = 7
+    margin = 18
+
+    total_width = box_size * 4 + spacing * 3
+
+    start_x = WIDTH - total_width - margin
+    start_y = HEIGHT - box_size - margin
+
+    for i, (label, input_name) in enumerate(keys):
+        x = start_x + i * (box_size + spacing)
+        y = start_y
+
+        pressed = held_inputs.get(input_name, False)
+
+        # Colors
+        if pressed:
+            background = (80, 190, 255)
+            border = (180, 230, 255)
+            text_color = (15, 20, 30)
+        else:
+            background = (25, 30, 40)
+            border = (100, 110, 125)
+            text_color = (170, 180, 195)
+
+        # Key background
+        pygame.draw.rect(
+            screen,
+            background,
+            (x, y, box_size, box_size),
+            border_radius=7
+        )
+
+        # Key border
+        pygame.draw.rect(
+            screen,
+            border,
+            (x, y, box_size, box_size),
+            width=2,
+            border_radius=7
+        )
+
+        # Key label
+        text = renderer.font.render(label, True, text_color)
+
+        screen.blit(
+            text,
+            (
+                x + (box_size - text.get_width()) // 2,
+                y + (box_size - text.get_height()) // 2
+            )
+        )
+
 # Draw gameplay screen
-def draw_gameplay(screen, renderer, game_state, current_time, cursor_position):
+def draw_gameplay(screen, renderer, game_state, current_time, cursor_position, held_inputs):
     screen.fill(BG)
 
     if current_time < 0:
@@ -306,6 +371,7 @@ def draw_gameplay(screen, renderer, game_state, current_time, cursor_position):
         )
 
     draw_ur_bar(screen, renderer, game_state, pygame.time.get_ticks())
+    draw_key_overlay(screen, renderer, game_state, held_inputs)
     
     if game_state.settings["human_input"] == True:
         draw_cursor(screen)

@@ -1,12 +1,12 @@
 {
     "name": "baseline",
 
-    "map_path": "osupy/beatmaps/Foreground Eclipse - From Under Cover (Caught Up In A Love Song) [Akitoshi's Extreme].txt",
+    "map_path": "osupy/beatmaps/Komiya Mao - (can you) understand me [easy].txt",
 
     "agent_config": "agents/configs/default.json",
     "reward_config": "rewards/baseline.json",
 
-    "simulation_rate": 120,
+    "simulation_rate": 60,
 
     "total_timesteps": 250000,
     "checkpoint_frequency": 50000,
