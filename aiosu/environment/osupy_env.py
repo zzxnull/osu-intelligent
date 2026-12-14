@@ -1,27 +1,39 @@
 # ai/environment/osupy_env.py
-import numpy as np
-import pygame
-from environment.base_env import BaseGameEnv
-
-# Import osupy/core/game_context
 import sys
 from pathlib import Path
 
-# Find osu-intelligent/
-ROOT_DIR = Path(__file__).resolve().parents[2]
+import numpy as np
+import pygame
 
-# Add osupy/ to Python's import paths
+from environment.base_env import BaseGameEnv
+
+# Find osu-intelligent/ and make osupy/ importable
+ROOT_DIR = Path(__file__).resolve().parents[2]
 OSUPY_DIR = ROOT_DIR / "osupy"
 sys.path.insert(0, str(OSUPY_DIR))
 
-# Import the actual game context function
-from core.game_context import get_game_context
+from core.timing import slider_position
+
+PLAY_W = 512.0
+PLAY_H = 384.0
+
 
 class OsuPyEnv(BaseGameEnv):
     """
     Gymnasium environment for training an AI to play OsuPy.
 
-    Connects the generic AI framework to the OsuPy game.
+    training_mode
+        "relax"    : keys are pressed automatically at the right time
+                     (circles AND sliders). The agent only controls the cursor.
+        "standard" : the agent also controls the Z / X keys (4 action dims).
+
+    action_mode
+        "delta"    : action[0:2] = desired cursor velocity in [-1, 1]
+                     (1.0 = max_cursor_speed). Movement is limited by
+                     max_acceleration, so the cursor is smooth by construction.
+                     This is MUCH easier to learn than absolute positions.
+        "absolute" : action[0:2] = cursor position in [-1, 1] -> playfield.
+                     (legacy behaviour, kept for the old test scripts)
     """
 
     def __init__(
@@ -32,14 +44,23 @@ class OsuPyEnv(BaseGameEnv):
         max_episode_steps=100000,
         render_mode=None,
         render_interval=1,
-        training_mode="standard"
+        training_mode="standard",
+        action_mode="absolute",
+        max_cursor_speed=2500.0,
+        max_acceleration=30000.0,
     ):
+        if training_mode not in ("standard", "relax"):
+            raise ValueError(f"Unsupported training mode: {training_mode}")
+        if action_mode not in ("absolute", "delta"):
+            raise ValueError(f"Unsupported action mode: {action_mode}")
+
         super().__init__(
             adapter=adapter,
             max_episode_steps=max_episode_steps,
+            action_dim=2 if training_mode == "relax" else 4,
         )
 
-        if simulation_rate < 0:
+        if simulation_rate <= 0:
             raise ValueError("simulation_rate must be positive")
         if max_episode_steps < 1:
             raise ValueError("max_episode_steps must be at least 1")
@@ -47,20 +68,25 @@ class OsuPyEnv(BaseGameEnv):
             raise ValueError(f"Unsupported render mode: {render_mode}")
         if render_interval < 1:
             raise ValueError("render_interval must be at least 1")
-        if training_mode not in ("standard", "relax"):
-            raise ValueError(f"Unsupported training mode: {training_mode}")
 
         self.game = game
         self.render_mode = render_mode
         self.render_interval = render_interval
         self.training_mode = training_mode
-        self.relax_release_next_step = False
+        self.action_mode = action_mode
+        self.action_dim = 2 if training_mode == "relax" else 4
+
+        # Cursor kinematics (playfield pixels / second).
+        self.max_cursor_speed = float(max_cursor_speed)
+        # None or 0 disables the acceleration limit.
+        self.max_acceleration = (
+            float(max_acceleration) if max_acceleration else None
+        )
 
         if self.render_mode is not None:
             self.game.enable_display()
 
         # Fixed simulation timestep.
-        # 120 updates per second = approximately 8.33 ms per step.
         self.simulation_rate = simulation_rate
         self.simulation_dt = 1000.0 / simulation_rate
         self.current_time = 0.0
@@ -68,59 +94,203 @@ class OsuPyEnv(BaseGameEnv):
         self.render_clock = pygame.time.Clock()
         self.step_count = 0
 
+        self._reset_runtime_state()
+
+    # ============================================================
+    # INTERNAL STATE
+    # ============================================================
+
+    def _reset_runtime_state(self):
+        self.cursor = np.array([PLAY_W / 2, PLAY_H / 2], dtype=np.float64)
+        self.velocity = np.zeros(2, dtype=np.float64)  # px / s
+        self._ptr = 0                      # first unresolved object index
+        self._relax_until = {"z": None, "x": None}
+        self._relax_prev = {"z": False, "x": False}
+        self._relax_done = set()           # object indices already pressed
+
     # ============================================================
     # RESET
     # ============================================================
 
     def _reset_game(self, seed=None, options=None):
-        self.current_time = 0.0
-        self.step_count = 0
-        self.relax_release_next_step = False
-
         options = options or {}
+
+        self._reset_runtime_state()
+
+        self.current_time = float(options.get("start_time", 0.0))
+        self.step_count = 0
 
         map_data = options["map_data"]
         map_name = options.get("map_name", "Training Map")
 
         self.game.reset_game(map_data, map_name)
-
         self.game.game_state.settings["human_input"] = False
 
         # Start gameplay without the normal music/countdown system.
         self.game.game_state.state = "playing"
         self.game.game_state.music_started = True
 
-        context = get_game_context(
-            self.game.game_state,
-            self.current_time,
-            cursor_position=(0,0)
-        )
+        start = options.get("cursor_start")
+        if start is not None:
+            self.cursor[:] = start
 
-        return context, {}
+        self.game.aim(self.cursor[0], self.cursor[1])
+
+        return self._build_context(), {}
+
+    # ============================================================
+    # CONTEXT (what the adapter sees)
+    # ============================================================
+
+    def _build_context(self):
+        state = self.game.game_state
+        objects = state.objects
+        t = self.current_time
+
+        while self._ptr < len(objects) and (
+            objects[self._ptr]["hit"] or objects[self._ptr]["miss"]
+        ):
+            self._ptr += 1
+
+        upcoming = []
+        active = None
+        limit = self.adapter.max_upcoming
+
+        for obj in objects[self._ptr:]:
+            if obj["hit"] or obj["miss"]:
+                continue
+
+            # A slider whose head was hit: handled as the "active slider".
+            if obj["type"] == "slider" and obj.get("started", False):
+                if active is None:
+                    active = obj
+                continue
+
+            upcoming.append(obj)
+            if len(upcoming) >= limit:
+                break
+
+        ball = ball_future = None
+        if active is not None:
+            ball = slider_position(active, t)
+            ball_future = slider_position(active, t + 100.0)
+
+        return {
+            "time": t,
+            "cursor": (float(self.cursor[0]), float(self.cursor[1])),
+            "cursor_velocity": (
+                float(self.velocity[0]),
+                float(self.velocity[1]),
+            ),
+            "held": (
+                bool(self.game.held_inputs["z"]),
+                bool(self.game.held_inputs["x"]),
+            ),
+            "upcoming_objects": upcoming,
+            "active_slider": active,
+            "slider_ball": ball,
+            "slider_ball_future": ball_future,
+            "combo": state.combo,
+            "accuracy": state.accuracy,
+            "misses": state.misses,
+        }
 
     # ============================================================
     # RELAX
     # ============================================================
 
-    def _get_relax_input(self, x, y):
-        state = self.game.game_state
+    def _get_relax_input(self):
+        """
+        Automatic key presses.
 
-        if self.relax_release_next_step:
-            self.relax_release_next_step = False
-            return False, False
+        - Circle  : press for one step at its time.
+        - Slider  : press at its head time, HOLD until the slider ends.
+        - Two keys are alternated so a new press is always a rising edge,
+          even while a slider is being held.
+        """
+        t = self.current_time
+        half = self.simulation_dt / 2.0
 
-        for obj in state.objects:
-            if obj["hit"] or obj["miss"]:
+        # Release keys whose hold time is over.
+        for key in ("z", "x"):
+            until = self._relax_until[key]
+            if until is not None and t >= until:
+                self._relax_until[key] = None
+
+        objects = self.game.game_state.objects
+
+        for index in range(self._ptr, len(objects)):
+            obj = objects[index]
+
+            if obj["time"] - half > t:
+                break  # sorted by time: nothing else is due yet
+
+            if obj["hit"] or obj["miss"] or obj.get("started", False):
+                continue
+            if index in self._relax_done:
+                continue
+            if not (obj["time"] - half <= t < obj["time"] + half):
                 continue
 
-            if obj["type"] == "slider":
-                continue
+            # A key can only produce a rising edge if it was released
+            # during the previous step.
+            for key in ("z", "x"):
+                if (
+                    self._relax_until[key] is None
+                    and not self._relax_prev[key]
+                ):
+                    if obj["type"] == "slider":
+                        # +dt so the key is still down on the step where
+                        # the game evaluates the slider end.
+                        self._relax_until[key] = (
+                            obj["end_time"] + self.simulation_dt
+                        )
+                    else:
+                        self._relax_until[key] = t + self.simulation_dt
+                    self._relax_done.add(index)
+                    break
 
-            if abs(self.current_time - obj["time"]) <= self.simulation_dt / 2:
-                self.relax_release_next_step = True
-                return True, False
+        keys = {k: self._relax_until[k] is not None for k in ("z", "x")}
+        self._relax_prev = dict(keys)
+        return keys["z"], keys["x"]
 
-        return False, False
+    # ============================================================
+    # CURSOR
+    # ============================================================
+
+    def _move_cursor(self, action):
+        if self.action_mode == "absolute":
+            self.cursor[0] = (float(action[0]) + 1.0) * 0.5 * PLAY_W
+            self.cursor[1] = (float(action[1]) + 1.0) * 0.5 * PLAY_H
+            return
+
+        dt = self.simulation_dt / 1000.0
+        desired = np.array(action[:2], dtype=np.float64) * self.max_cursor_speed
+
+        # Limit total speed to max_cursor_speed.
+        speed = np.linalg.norm(desired)
+        if speed > self.max_cursor_speed:
+            desired *= self.max_cursor_speed / speed
+
+        if self.max_acceleration is not None:
+            dv = desired - self.velocity
+            dv_norm = np.linalg.norm(dv)
+            dv_max = self.max_acceleration * dt
+            if dv_norm > dv_max:
+                dv *= dv_max / dv_norm
+            self.velocity = self.velocity + dv
+        else:
+            self.velocity = desired
+
+        new_pos = self.cursor + self.velocity * dt
+
+        # Stay inside the playfield; kill velocity against the walls.
+        for axis, limit in enumerate((PLAY_W, PLAY_H)):
+            if new_pos[axis] < 0.0 or new_pos[axis] > limit:
+                new_pos[axis] = min(max(new_pos[axis], 0.0), limit)
+                self.velocity[axis] = 0.0
+
+        self.cursor = new_pos
 
     # ============================================================
     # STEP
@@ -130,34 +300,29 @@ class OsuPyEnv(BaseGameEnv):
         if self.render_mode == "realtime":
             self.render_clock.tick(self.simulation_rate)
 
-        # Convert [-1, 1] into playfield coordinates.
-        x = (float(action[0]) + 1.0) * 0.5 * 512
-        y = (float(action[1]) + 1.0) * 0.5 * 384
+        action = np.asarray(action, dtype=np.float32)[: self.action_dim]
 
-        # Convert continuous outputs into key states.
+        self._move_cursor(action)
+
         if self.training_mode == "relax":
-            key_z, key_x = self._get_relax_input(x, y)
+            key_z, key_x = self._get_relax_input()
         else:
             key_z = bool(action[2] > 0.0)
             key_x = bool(action[3] > 0.0)
 
         self.game.set_ai_input(
-            x=x,
-            y=y,
+            x=self.cursor[0],
+            y=self.cursor[1],
             key_z=key_z,
             key_x=key_x,
-            current_time=self.current_time
+            current_time=self.current_time,
         )
 
         self.game.update(self.current_time, simulation_only=True)
         self.current_time += self.simulation_dt
         self.step_count += 1
 
-        context = get_game_context(
-            self.game.game_state,
-            self.current_time,
-            (self.game.input_x, self.game.input_y)
-        )
+        context = self._build_context()
 
         reward = 0.0
         terminated = self.game.is_map_finished(self.current_time)
@@ -168,7 +333,6 @@ class OsuPyEnv(BaseGameEnv):
                 if event.type == pygame.QUIT:
                     self.game.running = False
 
-            # Render only every N steps
             if self.step_count % self.render_interval == 0:
                 self.game.render(self.current_time)
 

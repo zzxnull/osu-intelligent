@@ -1,532 +1,282 @@
+"""
+PPO training for the osu! agent.
+
+    python test07_training.py                       # uses training/default.json
+    python test07_training.py --config training/foo.json
+    python test07_training.py --timesteps 200000
+    python test07_training.py --resume runs/<run>/final_model.zip
+    python test07_training.py --list-maps           # show train/eval maps and exit
+
+Curriculum: train on easy maps, then resume on harder ones by raising
+"maps.max_jump_speed" in a new config and passing --resume.
+"""
 import argparse
-import copy
 import json
 import shutil
 import sys
-
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 
-import gymnasium as gym
+import numpy as np
 
 from stable_baselines3 import PPO
-from stable_baselines3.common.callbacks import CheckpointCallback
-from stable_baselines3.common.monitor import Monitor
-
-# --------------------------------------------------
-# PATHS
-# --------------------------------------------------
+from stable_baselines3.common.callbacks import BaseCallback, CheckpointCallback
+from stable_baselines3.common.vec_env import (
+    DummyVecEnv,
+    SubprocVecEnv,
+    VecMonitor,
+)
 
 AI_DIR = Path(__file__).resolve().parent
-ROOT_DIR = AI_DIR.parent
+sys.path.insert(0, str(AI_DIR))
 
-OSUPY_DIR = ROOT_DIR / "osupy"
+from environment.factory import (
+    build_env,
+    build_pool,
+    load_training_config,
+    make_env_fn,
+)
+from wrappers.reward_wrapper import EPISODE_INFO_KEYS
 
-sys.path.insert(0, str(OSUPY_DIR))
-
-from core.game import Game
-from core.beatmap import load_beatmap
-
-from environment.osupy_adapter import OsuPyAdapter
-from environment.osupy_env import OsuPyEnv
-
-from agent_config.agent_config import load_agent_config
-from rewards.reward_manager import RewardManager
-from analysis.movement_analyzer import MovementAnalyzer
-
-TRAINING_CONFIG_PATH = AI_DIR / "training" / "default.json"
-
+DEFAULT_CONFIG = AI_DIR / "training" / "default.json"
 RUNS_DIR = AI_DIR / "runs"
 
 
 # --------------------------------------------------
-# JSON HELPERS
+# CALLBACKS
 # --------------------------------------------------
 
-def load_json(path):
+class EpisodeStatsCallback(BaseCallback):
+    """Logs rolling accuracy / misses / combo of finished episodes."""
 
-    with open(path, "r", encoding="utf-8") as file:
-        return json.load(file)
+    def __init__(self, window=100):
+        super().__init__()
+        self.stats = {k: deque(maxlen=window) for k in EPISODE_INFO_KEYS}
+
+    def _on_step(self):
+        for info in self.locals["infos"]:
+            episode = info.get("episode")
+            if episode is None:
+                continue
+            for key in EPISODE_INFO_KEYS:
+                if key in episode:
+                    self.stats[key].append(episode[key])
+        return True
+
+    def _on_rollout_end(self):
+        for key, values in self.stats.items():
+            if values:
+                self.logger.record(f"game/{key}", float(np.mean(values)))
 
 
-def save_json(path, data):
+def run_episode(model, env):
+    obs, _ = env.reset()
+    total = 0.0
+    while True:
+        action, _ = model.predict(obs, deterministic=True)
+        obs, reward, terminated, truncated, info = env.step(action)
+        total += reward
+        if terminated or truncated:
+            return total, info
 
-    with open(path, "w", encoding="utf-8") as file:
-        json.dump(data, file, indent=4)
+
+class HeldOutEvalCallback(BaseCallback):
+    """
+    Plays the held-out songs (never seen in training) with deterministic
+    actions, logs the results and keeps the best model.
+    """
+
+    def __init__(self, eval_env, frequency, save_dir):
+        super().__init__()
+        self.eval_env = eval_env
+        self.frequency = frequency
+        self.save_dir = Path(save_dir)
+        self.last_eval = 0
+        self.best_accuracy = -1.0
+
+    def _on_step(self):
+        if self.frequency <= 0:
+            return True
+        if self.num_timesteps - self.last_eval < self.frequency:
+            return True
+        self.last_eval = self.num_timesteps
+        self.evaluate()
+        return True
+
+    def evaluate(self):
+        rewards, accs, misses, combos = [], [], [], []
+
+        for _ in range(len(self.eval_env.env.entries)):
+            reward, info = run_episode(self.model, self.eval_env)
+            rewards.append(reward)
+            accs.append(info["accuracy"])
+            misses.append(info["misses"])
+            combos.append(info["max_combo"])
+
+        acc = float(np.mean(accs))
+        self.logger.record("eval/reward", float(np.mean(rewards)))
+        self.logger.record("eval/accuracy", acc)
+        self.logger.record("eval/misses", float(np.mean(misses)))
+        self.logger.record("eval/max_combo", float(np.mean(combos)))
+
+        print(
+            f"\n[eval @ {self.num_timesteps:,}] held-out accuracy "
+            f"{acc:.1f}% | misses {np.mean(misses):.0f} | "
+            f"reward {np.mean(rewards):.0f}"
+        )
+
+        if acc > self.best_accuracy:
+            self.best_accuracy = acc
+            self.model.save(str(self.save_dir / "best_model"))
+            print("  new best model saved")
 
 
 # --------------------------------------------------
-# EXPERIMENT MANAGEMENT
+# HELPERS
 # --------------------------------------------------
 
 def create_run_directory(name):
-
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-
-    run_name = f"{name}_{timestamp}"
-
-    run_dir = RUNS_DIR / run_name
-
-    run_dir.mkdir(parents=True, exist_ok=False)
-
-    (run_dir / "configs").mkdir()
-    (run_dir / "checkpoints").mkdir()
-    (run_dir / "logs").mkdir()
-
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    run_dir = RUNS_DIR / f"{name}_{stamp}"
+    for sub in ("", "configs", "checkpoints", "logs"):
+        (run_dir / sub).mkdir(parents=True, exist_ok=(sub != ""))
     return run_dir
 
 
-def save_experiment_configs(run_dir, training_path, agent_path, reward_path):
-
-    config_dir = run_dir / "configs"
-
-    shutil.copy2(
-        training_path,
-        config_dir / "training.json"
-    )
-
-    shutil.copy2(
-        agent_path,
-        config_dir / "agent.json"
-    )
-
-    shutil.copy2(
-        reward_path,
-        config_dir / "reward.json"
-    )
-
-
-# --------------------------------------------------
-# ENVIRONMENT WRAPPERS
-# --------------------------------------------------
-
-class FixedBeatmapWrapper(gym.Wrapper):
-
-    """
-    Automatically supplies the selected beatmap on every reset.
-
-    This is necessary because Stable-Baselines3 calls reset()
-    internally without knowing about our map_data.
-    """
-
-    def __init__(self, env, map_data, map_name):
-
-        super().__init__(env)
-
-        self.map_data = map_data
-        self.map_name = map_name
-
-    def reset(self, *, seed=None, options=None):
-
-        options = dict(options or {})
-
-        # Use a fresh copy for every episode.
-        options["map_data"] = copy.deepcopy(self.map_data)
-        options["map_name"] = self.map_name
-
-        return self.env.reset(
-            seed=seed,
-            options=options
-        )
-
-
-class RewardWrapper(gym.Wrapper):
-
-    """
-    Converts gameplay events into training rewards.
-
-    Keeps RewardManager independent from OsuPyEnv.
-    """
-
-    def __init__(self, env, reward_manager, game):
-
-        super().__init__(env)
-
-        self.reward_manager = reward_manager
-        self.game = game
-
-        self.movement_analyzer = MovementAnalyzer()
-
-    def reset(self, *, seed=None, options=None):
-
-        self.reward_manager.reset()
-        self.movement_analyzer.reset()
-
-        return self.env.reset(
-            seed=seed,
-            options=options
-        )
-
-    def step(self, action):
-        observation, _, terminated, truncated, info = (
-            self.env.step(action)
-        )
-
-        # ----------------------------------------------
-        # COLLECT EVENTS
-        # ----------------------------------------------
-
-        events = info.get("events")
-
-        if events is None:
-            events = self.game.get_events()
-
-        # ----------------------------------------------
-        # CURSOR AND TIME
-        # ----------------------------------------------
-
-        position = (
-            self.game.input_x,
-            self.game.input_y
-        )
-
-        current_time = self.env.unwrapped.current_time
-
-        # ----------------------------------------------
-        # TARGET SELECTION
-        # ----------------------------------------------
-
-        target_position, target_id = self.get_aim_target()
-
-        # ----------------------------------------------
-        # MOVEMENT ANALYSIS
-        # ----------------------------------------------
-
-        self.movement_analyzer.update(
-            position=position,
-            current_time=current_time,
-            target_position=target_position
-        )
-
-        self.movement_analyzer.process_events(events)
-
-        # ----------------------------------------------
-        # AIM PROGRESS
-        # ----------------------------------------------
-
-        aim_progress = self.movement_analyzer.update_aim_progress(
-            position=position,
-            target_position=target_position,
-            target_id=target_id
-        )
-
-        # ----------------------------------------------
-        # EVENT REWARDS
-        # ----------------------------------------------
-
-        reward, breakdown = self.reward_manager.calculate(events)
-
-        # Add per-step aim progress using the existing
-        # aim_precision objective's configured weight.
-        previous_aim_reward = breakdown["aim_precision"]
-
-        self.reward_manager.add_reward(
-            breakdown,
-            "aim_precision",
-            aim_progress
-        )
-
-        reward += breakdown["aim_precision"] - previous_aim_reward
-
-        # ----------------------------------------------
-        # INFO
-        # ----------------------------------------------
-
-        info = dict(info)
-
-        info["events"] = events
-        info["reward_breakdown"] = breakdown
-        info["aim_progress"] = aim_progress
-
-        if self.env.unwrapped.step_count % 120 == 0:
-            print(
-                f"Time: {current_time:.0f}ms | "
-                f"Aim: {aim_progress:+.4f} | "
-                f"Target: {target_id} | "
-                f"Reward: {reward:+.4f}"
-            )
-
-        return (
-            observation,
-            float(reward),
-            terminated,
-            truncated,
-            info
-        )
-
-    def get_aim_target(self):
-
-        current_time = self.env.unwrapped.current_time
-        objects = self.game.game_state.objects
-
-        for index, obj in enumerate(objects):
-
-            if obj.get("hit", False) or obj.get("miss", False):
-                continue
-
-            if obj["type"] == "slider" and obj.get("started", False):
-                return None, None
-
-            if obj["time"] - current_time > 1000:
-                return None, None
-
-            return (obj["x"], obj["y"]), index
-
-        return None, None
-
-# --------------------------------------------------
-# ENVIRONMENT CREATION
-# --------------------------------------------------
-
-def create_environment(config, reward_manager, log_path):
-
-    map_path = ROOT_DIR / config["map_path"]
-
-    if not map_path.is_file():
-        raise FileNotFoundError(
-            f"Beatmap not found: {map_path}"
-        )
-
-    # No display and no audio during training.
-    game = Game(
-        enable_audio=False,
-        enable_display=False
-    )
-
-    adapter = OsuPyAdapter()
-
-    base_env = OsuPyEnv(
-        game=game,
-        adapter=adapter,
-        simulation_rate=config["simulation_rate"],
-        render_mode=None,
-        render_interval=1,
-        training_mode="relax"
-    )
-
-    map_data = load_beatmap(
-        str(map_path),
-        game.game_state
-    )
-
-    env = FixedBeatmapWrapper(
-        base_env,
-        map_data,
-        map_path.stem
-    )
-
-    env = RewardWrapper(
-        env,
-        reward_manager,
-        game
-    )
-
-    env = Monitor(
-        env,
-        filename=str(log_path)
-    )
-
-    return env, game
-
-
-# --------------------------------------------------
-# TRAINING
-# --------------------------------------------------
-
 def main():
-
-    parser = argparse.ArgumentParser(
-        description="Train an osu! agent using PPO."
-    )
-
-    parser.add_argument(
-        "--timesteps",
-        type=int,
-        default=None,
-        help="Override the configured training timestep count."
-    )
-
-    parser.add_argument(
-        "--resume",
-        type=str,
-        default=None,
-        help="Resume from an existing PPO checkpoint."
-    )
-
+    parser = argparse.ArgumentParser(description="Train an osu! agent (PPO).")
+    parser.add_argument("--config", default=str(DEFAULT_CONFIG))
+    parser.add_argument("--timesteps", type=int, default=None)
+    parser.add_argument("--n-envs", type=int, default=None)
+    parser.add_argument("--resume", type=str, default=None)
+    parser.add_argument("--list-maps", action="store_true")
     args = parser.parse_args()
 
-    # --------------------------------------------------
-    # LOAD CONFIGURATIONS
-    # --------------------------------------------------
+    config_path = Path(args.config)
+    cfg = load_training_config(config_path)
 
-    config = load_json(TRAINING_CONFIG_PATH)
+    if args.n_envs is not None:
+        cfg["n_envs"] = args.n_envs
 
-    agent_path = AI_DIR / config["agent_config"]
-    reward_path = AI_DIR / config["reward_config"]
+    total_timesteps = args.timesteps or cfg["total_timesteps"]
 
-    agent_config = load_agent_config(agent_path)
+    pool = build_pool(cfg)
 
-    reward_manager = RewardManager.from_file(
-        reward_path
-    )
-
-    total_timesteps = (
-        args.timesteps
-        if args.timesteps is not None
-        else config["total_timesteps"]
-    )
+    if args.list_maps:
+        print(pool.summary())
+        print("\nTRAIN:")
+        for e in sorted(pool.train, key=lambda e: e.speed):
+            print("  ", e)
+        print("\nEVAL (held-out songs):")
+        for e in pool.eval:
+            print("  ", e)
+        return
 
     print("\n========================================")
     print("OSU AI - PPO TRAINING")
     print("========================================")
+    print(f"Experiment : {cfg['name']}")
+    print(f"Mode       : {cfg['env']['training_mode']} / "
+          f"{cfg['env']['action_mode']}")
+    print(f"Reward     : {cfg['reward_config']}")
+    print(f"Timesteps  : {total_timesteps:,}  ({cfg['n_envs']} envs)")
+    print(pool.summary())
 
-    print(f"Experiment: {config['name']}")
-    print(f"Agent: {agent_config['name']}")
-    print(f"Reward profile: {reward_manager.config['name']}")
-    print(f"Timesteps: {total_timesteps:,}")
-    print(f"Device: CPU")
-
-    # --------------------------------------------------
-    # CREATE EXPERIMENT
-    # --------------------------------------------------
-
-    run_dir = create_run_directory(config["name"])
-
-    save_experiment_configs(
-        run_dir,
-        TRAINING_CONFIG_PATH,
-        agent_path,
-        reward_path
-    )
-
-    checkpoint_dir = run_dir / "checkpoints"
-    log_path = run_dir / "logs" / "monitor.csv"
-
-    metadata = {
-        "name": config["name"],
-        "created_at": datetime.now().isoformat(),
-        "agent": agent_config["name"],
-        "reward_profile": reward_manager.config["name"],
-        "total_timesteps": total_timesteps,
-        "parent_checkpoint": args.resume
-    }
-
-    save_json(
-        run_dir / "metadata.json",
-        metadata
-    )
-
-    # --------------------------------------------------
-    # CREATE ENVIRONMENT
-    # --------------------------------------------------
-
-    env, game = create_environment(
-        config,
-        reward_manager,
-        log_path
-    )
-
-    print("\nEnvironment created.")
-    print(f"Observation space: {env.observation_space}")
-    print(f"Action space: {env.action_space}")
-
-    # --------------------------------------------------
-    # CHECKPOINT CALLBACK
-    # --------------------------------------------------
-
-    checkpoint_callback = CheckpointCallback(
-        save_freq=config["checkpoint_frequency"],
-        save_path=str(checkpoint_dir),
-        name_prefix="ppo",
-        verbose=1
-    )
-
-    # --------------------------------------------------
-    # CREATE OR LOAD PPO
-    # --------------------------------------------------
-
-    if args.resume:
-
-        checkpoint_path = Path(args.resume)
-
-        if not checkpoint_path.is_file():
-            raise FileNotFoundError(
-                f"Checkpoint not found: {checkpoint_path}"
-            )
-
-        print("\nResuming existing agent...")
-
-        model = PPO.load(
-            str(checkpoint_path),
-            env=env,
-            device="cpu"
+    # ---- run directory ----
+    run_dir = create_run_directory(cfg["name"])
+    shutil.copy2(config_path, run_dir / "configs" / "training.json")
+    shutil.copy2(AI_DIR / cfg["agent_config"], run_dir / "configs" / "agent.json")
+    shutil.copy2(AI_DIR / cfg["reward_config"], run_dir / "configs" / "reward.json")
+    # Fully resolved config (defaults filled in): play/eval read this one.
+    with open(run_dir / "configs" / "resolved.json", "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=4)
+    with open(run_dir / "metadata.json", "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "name": cfg["name"],
+                "created_at": datetime.now().isoformat(),
+                "total_timesteps": total_timesteps,
+                "parent_checkpoint": args.resume,
+            },
+            f,
+            indent=4,
         )
 
-    else:
+    # ---- environments ----
+    n_envs = cfg["n_envs"]
+    fns = [make_env_fn(cfg, "train", rank, cfg["seed"]) for rank in range(n_envs)]
+    vec = SubprocVecEnv(fns) if n_envs > 1 else DummyVecEnv(fns)
+    vec = VecMonitor(
+        vec,
+        filename=str(run_dir / "logs" / "monitor.csv"),
+        info_keywords=EPISODE_INFO_KEYS,
+    )
 
-        print("\nCreating new PPO agent...")
+    eval_env = build_env(cfg, pool, split="eval", seed=cfg["seed"] + 999)
+
+    print(f"Observation: {vec.observation_space.shape} | "
+          f"Action: {vec.action_space.shape}")
+
+    # ---- model ----
+    if args.resume:
+        print(f"\nResuming from {args.resume}")
+        model = PPO.load(args.resume, env=vec, device="cpu")
+    else:
+        tb = str(run_dir / "tb") if cfg["tensorboard"] else None
+
+        ppo_kwargs = dict(cfg["ppo"])
+        if cfg["lr_schedule"] == "linear":
+            base_lr = ppo_kwargs["learning_rate"]
+            # progress_remaining goes 1.0 -> 0.0 over the training run
+            ppo_kwargs["learning_rate"] = lambda p: base_lr * max(p, 0.05)
 
         model = PPO(
-            policy="MlpPolicy",
-            env=env,
-
-            seed=config["seed"],
+            "MlpPolicy",
+            vec,
+            seed=cfg["seed"],
             device="cpu",
-
             policy_kwargs={
-                "net_arch": [64, 64]
+                "net_arch": cfg["policy"]["net_arch"],
+                "log_std_init": cfg["policy"]["log_std_init"],
             },
-
+            tensorboard_log=tb,
             verbose=1,
-            **config["ppo"]
+            **ppo_kwargs,
         )
 
-    # --------------------------------------------------
-    # START TRAINING
-    # --------------------------------------------------
+    callbacks = [
+        CheckpointCallback(
+            save_freq=max(cfg["checkpoint_frequency"] // n_envs, 1),
+            save_path=str(run_dir / "checkpoints"),
+            name_prefix="ppo",
+        ),
+        EpisodeStatsCallback(),
+        HeldOutEvalCallback(eval_env, cfg["eval"]["frequency"], run_dir),
+    ]
 
-    print("\nStarting training...")
-    print("Press CTRL+C to stop and save the model.\n")
+    print("\nStarting training (CTRL+C stops and saves)...\n")
 
     interrupted = False
-
     try:
-
         model.learn(
             total_timesteps=total_timesteps,
-            callback=checkpoint_callback,
-            reset_num_timesteps=args.resume is None
+            callback=callbacks,
+            reset_num_timesteps=args.resume is None,
+            tb_log_name="ppo",
         )
-
     except KeyboardInterrupt:
-
         interrupted = True
-
-        print("\n\nTraining interrupted by user.")
-        print("Saving current model...")
-
+        print("\nInterrupted, saving...")
     finally:
-
-        # Save model whether training finished or was interrupted.
-        final_path = run_dir / "final_model"
-
-        model.save(str(final_path))
-
+        model.save(str(run_dir / "final_model"))
         print("\n========================================")
-
-        if interrupted:
-            print("TRAINING INTERRUPTED")
-        else:
-            print("TRAINING FINISHED")
-
+        print("TRAINING INTERRUPTED" if interrupted else "TRAINING FINISHED")
         print("========================================")
-
-        print(f"Model saved: {final_path}.zip")
-        print(f"Experiment: {run_dir}")
-
-        print(f"Timesteps completed: {model.num_timesteps:,}")
-
-        env.close()
+        print(f"Run     : {run_dir}")
+        print(f"Steps   : {model.num_timesteps:,}")
+        vec.close()
+        eval_env.close()
 
 
 if __name__ == "__main__":

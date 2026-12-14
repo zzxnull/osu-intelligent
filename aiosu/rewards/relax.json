@@ -1,0 +1,46 @@
+{
+    "version": 1,
+    "name": "Relax - dense aim + slider follow",
+    "timing_scale_ms": 100.0,
+    "combo_target": 50,
+    "aim_progress_scale": 0.05,
+    "slider_follow_scale": 0.02,
+    "objectives": {
+        "hit_quality": {
+            "enabled": true,
+            "weight": 1.0
+        },
+        "timing_precision": {
+            "enabled": false,
+            "weight": 0.5
+        },
+        "combo": {
+            "enabled": true,
+            "weight": 0.1
+        },
+        "slider_tracking": {
+            "enabled": true,
+            "weight": 0.5
+        },
+        "slider_follow": {
+            "enabled": true,
+            "weight": 1.0
+        },
+        "aim_precision": {
+            "enabled": true,
+            "weight": 1.0
+        },
+        "movement_smoothness": {
+            "enabled": false,
+            "weight": 0.2
+        },
+        "cursor_speed": {
+            "enabled": false,
+            "weight": 0.1
+        },
+        "tapping_efficiency": {
+            "enabled": false,
+            "weight": 0.2
+        }
+    }
+}

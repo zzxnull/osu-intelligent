@@ -50,7 +50,7 @@ print("Shape:", observation.shape)
 print("Data type:", observation.dtype)
 
 # Basic validation
-assert observation.shape == (47,)
+assert observation.shape == (adapter.observation_size,)  # 52 with defaults
 assert observation.dtype == np.float32
 assert np.all(np.isfinite(observation))
 

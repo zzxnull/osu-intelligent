@@ -105,7 +105,7 @@ def main():
         },
         {
             "type": "slider_complete",
-            "quality": 0.95
+            "tracking_quality": 0.95
         }
     ]
 
@@ -132,7 +132,7 @@ def main():
         },
         {
             "type": "slider_break",
-            "quality": 0.4
+            "tracking_quality": 0.4
         }
     ]
 

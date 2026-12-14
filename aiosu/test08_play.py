@@ -1,115 +1,67 @@
-from pathlib import Path
+"""
+Watch a trained agent play.
+
+    python test08_play.py                          # newest run, best model, a held-out map
+    python test08_play.py --run runs/<name> --map "Moon-gate"
+    python test08_play.py --model final
+"""
+import argparse
 import sys
-
-import gymnasium as gym
-from stable_baselines3 import PPO
-
-# --------------------------------------------------
-# PATHS
-# --------------------------------------------------
+from pathlib import Path
 
 AI_DIR = Path(__file__).resolve().parent
-ROOT_DIR = AI_DIR.parent
-OSUPY_DIR = ROOT_DIR / "osupy"
-
 sys.path.insert(0, str(AI_DIR))
-sys.path.insert(0, str(OSUPY_DIR))
 
-# --------------------------------------------------
-# PROJECT IMPORTS
-# --------------------------------------------------
+from stable_baselines3 import PPO
 
-from core.game import Game
-from core.beatmap import load_beatmap
-
-from environment.osupy_adapter import OsuPyAdapter
-from environment.osupy_env import OsuPyEnv
-
-
-# --------------------------------------------------
-# CONFIGURATION
-# --------------------------------------------------
-
-MODEL_PATH = (
-    AI_DIR
-    / "runs"
-    / "baseline_20261210_162713"
-    / "final_model.zip"
+from playback import (
+    ROOT_DIR, build_env, build_pool, find_entries, load_run, resolve_run,
 )
 
-MAP_PATH = (
-    ROOT_DIR
-    / "osupy"
-    / "beatmaps"
-    / "Komiya Mao - (can you) understand me [easy].txt"
-)
-
-SIMULATION_RATE = 120
-
-
-# --------------------------------------------------
-# MAIN
-# --------------------------------------------------
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--run", default=None)
+    parser.add_argument("--model", choices=["best", "final"], default="best")
+    parser.add_argument("--map", default=None,
+                        help="substring of a beatmap filename (default: first held-out map)")
+    parser.add_argument("--fast", action="store_true",
+                        help="don't limit to real time")
+    args = parser.parse_args()
 
-    print("Loading PPO model...")
-    model = PPO.load(str(MODEL_PATH), device="cpu")
+    run_dir = resolve_run(args.run)
+    cfg, model_path = load_run(run_dir, args.model)
+    print(f"Run: {run_dir.name} | model: {model_path.name}")
 
-    print("Creating game...")
+    model = PPO.load(str(model_path), device="cpu")
 
-    game = Game(
-        enable_audio=False,
-        enable_display=True
+    pool = build_pool(cfg)
+    entries = find_entries(ROOT_DIR, args.map)[:1] if args.map else pool.eval[:1]
+    if not entries:
+        raise SystemExit(f"No beatmap matches '{args.map}'")
+    print(f"Map: {entries[0].name}")
+
+    env = build_env(
+        cfg, pool, sequential=entries,
+        render="fast" if args.fast else "realtime",
     )
 
-    adapter = OsuPyAdapter()
-
-    env = OsuPyEnv(
-        game=game,
-        adapter=adapter,
-        simulation_rate=SIMULATION_RATE,
-        render_mode="realtime",
-        render_interval=1
-    )
-
-    print("Loading beatmap...")
-
-    map_data = load_beatmap(
-        str(MAP_PATH),
-        game.game_state
-    )
-
-    obs, info = env.reset(
-        options={
-            "map_data": map_data,
-            "map_name": "AI Playback"
-        }
-    )
-
-    print("AI is playing! CTRL+C to end the simulation.")
-
+    obs, _ = env.reset()
+    print("CTRL+C to stop.")
     try:
-
         while True:
-
-            action, _ = model.predict(
-                obs,
-                deterministic=True
-            )
-
-            obs, reward, terminated, truncated, info = env.step(action)
-
+            action, _ = model.predict(obs, deterministic=True)
+            obs, _, terminated, truncated, info = env.step(action)
             if terminated or truncated:
                 break
-
     except KeyboardInterrupt:
-        print("Playback interrupted.")
-
+        pass
     finally:
         env.close()
 
-    print("Playback finished.")
+    if "accuracy" in info:
+        print(f"Accuracy {info['accuracy']:.1f}% | misses {info['misses']} "
+              f"| max combo {info['max_combo']}")
 
 
 if __name__ == "__main__":

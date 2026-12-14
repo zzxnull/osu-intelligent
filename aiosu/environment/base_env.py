@@ -22,6 +22,7 @@ class BaseGameEnv(gym.Env, ABC):
         self,
         adapter,
         max_episode_steps=10000,
+        action_dim=4,
     ):
         super().__init__()
 
@@ -35,19 +36,16 @@ class BaseGameEnv(gym.Env, ABC):
         # Observation space is defined by the game's adapter.
         self.observation_space = adapter.observation_space
 
-        # AI actions:
-        # [0] Cursor X position: 0.0 - 1.0
-        # [1] Cursor Y position: 0.0 - 1.0
-        # [2] Click state:       0.0 - 1.0
-        #
-        # Click interpretation:
-        #   < 0.5 = Released
-        #   >= 0.5 = Pressed
+        # AI actions (all in [-1, 1]), see OsuPyEnv for the exact meaning:
+        # [0] Cursor X (absolute position OR velocity, depending on action_mode)
+        # [1] Cursor Y
+        # [2] Key Z  (> 0 = pressed)   -- only when action_dim == 4
+        # [3] Key X  (> 0 = pressed)   -- only when action_dim == 4
 
         self.action_space = gym.spaces.Box(
             low=-1.0,
             high=1.0,
-            shape=(4,),
+            shape=(action_dim,),
             dtype=np.float32,
         )
 

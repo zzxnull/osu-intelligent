@@ -7,6 +7,7 @@ OBJECTIVES = {
     "timing_precision",
     "combo",
     "slider_tracking",
+    "slider_follow",
     "aim_precision",
     "movement_smoothness",
     "cursor_speed",
@@ -102,6 +103,10 @@ class RewardManager:
 
     def reset(self):
         self.combo = 0
+
+    def scale(self, name, default):
+        """Optional top-level numeric tuning value from the reward JSON."""
+        return float(self.config.get(name, default))
 
     # --------------------------------------------------
     # GET / SET
