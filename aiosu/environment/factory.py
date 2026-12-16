@@ -32,15 +32,18 @@ DEFAULTS = {
     "checkpoint_frequency": 100000,
     "seed": 42,
     "n_envs": 4,
+    "horizon_seconds": None,      # if set: gamma = 1 - 1/(horizon * tick rate)
     "tensorboard": True,
     "lr_schedule": "linear",     # "linear" | "constant"
     "env": {
-        "training_mode": "relax",     # "relax" | "standard"
+        "training_mode": "relax",     # "relax" | "standard" | "autopilot"
         "action_mode": "delta",       # "delta" | "absolute"
         "max_upcoming": 5,
         "fine_time": False,           # True for standard mode (own clicks)
         "key_gate": False,            # filter: keys only when a note is due
         "no_retreat": False,          # filter: never move away from next note
+        "auto_aim": False,            # playback assist (autopilot)
+        "auto_click": False,          # playback assist (relax)
         "episode_seconds": 30,        # random window per episode, 0 = full map
     },
     "maps": {
@@ -60,6 +63,13 @@ DEFAULTS = {
         },
         "eval_songs": ["Moon-gate", "Balalaika"],   # never trained on
         "eval_mods": [{"speed": 1.0, "mod": "nm"}],
+    },
+    "viewport": {"publish_every": 2},     # rollouts between live_policy saves, 0 = off
+    "snapshots": {"auto_every": 100000, "keep_last": 5},   # steps, 0 = off
+    "train": {"lr_decay": True},
+    "curriculum": {                       # auto-raise the star cap
+        "enabled": False, "threshold": 90.0, "step": 0.3, "cap": 6.0,
+        "max_ghost": 99.0,
     },
     "eval": {
         "frequency": 50000,           # timesteps, 0 = off
@@ -111,6 +121,8 @@ def build_env(
     seed=None,
     render=None,
     sequential=None,
+    audio=False,
+    game=None,
 ):
     """
     split      : "train" -> random windows of training maps
@@ -121,7 +133,7 @@ def build_env(
     agent = load_agent_config(AI_DIR / cfg["agent_config"])
     move = agent["movement"]
 
-    game = Game(enable_audio=False, enable_display=render is not None)
+    game = game or Game(enable_audio=audio, enable_display=render is not None)
 
     reward_manager = RewardManager.from_file(AI_DIR / cfg["reward_config"])
 
@@ -144,6 +156,8 @@ def build_env(
         max_acceleration=move["max_acceleration"],
         key_gate=env_cfg.get("key_gate", False),
         no_retreat=env_cfg.get("no_retreat", False),
+        auto_aim=env_cfg.get("auto_aim", False),
+        auto_click=env_cfg.get("auto_click", False),
     )
 
     if split == "train":

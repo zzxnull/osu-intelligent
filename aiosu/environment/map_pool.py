@@ -145,6 +145,16 @@ class MapPool:
             and autoplay["min_od"] <= (f.od if f.od is not None else 0) <= autoplay["max_od"]
         ]
 
+    def update_autoplay(self, changes):
+        """Live edit of the autoplay-style filters (studio)."""
+        self.autoplay.update(changes)
+        a = self.autoplay
+        self._eligible = [
+            f for f in self.train_files
+            if a["min_length"] <= f.length <= a["max_length"]
+            and a["min_od"] <= (f.od if f.od is not None else 0) <= a["max_od"]
+        ] or self._eligible
+
     # ---------------- construction ----------------
 
     @classmethod
@@ -181,7 +191,7 @@ class MapPool:
             )
         if eval_songs and not held:
             raise ValueError("MapPool: eval_songs matched no map file.")
-        if not pool.eval_specs():
+        if maps_cfg.get("check_eval", True) and not pool.eval_specs():
             raise ValueError(
                 "MapPool: no evaluation map falls inside the star range. "
                 "Widen min/max_difficulty or change eval_songs."
@@ -301,6 +311,14 @@ class MapSamplerWrapper(gym.Wrapper):
         self._next = 0
         self._scratch = GameState()
         self.current_spec = None
+
+    def set_autoplay(self, changes):
+        self.pool.update_autoplay(changes)
+        return True
+
+    def set_episode_seconds(self, seconds):
+        self.episode_seconds = float(seconds)
+        return True
 
     def _crop(self, objects):
         if self.mode == "sequential" or self.episode_seconds <= 0:

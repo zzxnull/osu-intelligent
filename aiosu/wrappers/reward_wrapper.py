@@ -44,6 +44,7 @@ class RewardWrapper(gym.Wrapper):
 
         self._objects_total = 0
         self._ghosts = 0
+        self._bsum = {}
 
     # ----------------------------------------------------------
 
@@ -56,8 +57,27 @@ class RewardWrapper(gym.Wrapper):
         self.game.get_events()  # drop anything emitted during reset
         self._objects_total = len(self.game.game_state.objects)
         self._ghosts = 0
+        self._bsum = {}
 
         return obs, info
+
+    # ----------------------------------------------------------
+
+    def set_reward_params(self, params):
+        """Live edit from the studio. Keys are dotted paths inside the reward
+        JSON, e.g. "ghost_click_penalty" or "objectives.hit_quality.weight"."""
+        rm = self.reward_manager
+        for dotted, value in params.items():
+            node = rm.config
+            *parents, leaf = dotted.split(".")
+            for part in parents:
+                node = node[part]
+            node[leaf] = value
+        self.aim_scale = rm.scale("aim_progress_scale", 0.05)
+        self.follow_scale = rm.scale("slider_follow_scale", 0.02)
+        self.ghost_penalty = rm.scale("ghost_click_penalty", 0.05)
+        self.idle_hold_penalty = rm.scale("idle_hold_penalty", 0.0)
+        return True
 
     # ----------------------------------------------------------
 
@@ -156,7 +176,7 @@ class RewardWrapper(gym.Wrapper):
             reward += breakdown["slider_follow"] - before
 
         # ---- ghost clicks (per step, standard mode only) ----
-        if env.training_mode == "standard":
+        if env.agent_controls_keys:
             keys_now = self.game.held_inputs
             pressed = any(
                 keys_now[k] and not keys_before[k] for k in ("z", "x")
@@ -171,7 +191,7 @@ class RewardWrapper(gym.Wrapper):
                 self._ghosts += 1
 
         # ---- idle holding (per step, standard mode only) ----
-        if env.training_mode == "standard" and self.idle_hold_penalty > 0:
+        if env.agent_controls_keys and self.idle_hold_penalty > 0:
             sliding = any(
                 o.get("started", False) and not (o["hit"] or o["miss"])
                 for o in self.game.game_state.objects[env._ptr: env._ptr + 6]
@@ -191,8 +211,12 @@ class RewardWrapper(gym.Wrapper):
         info["reward_breakdown"] = breakdown
         info["aim_progress"] = aim_progress
 
+        for name, value in breakdown.items():
+            self._bsum[name] = self._bsum.get(name, 0.0) + float(value)
+
         if terminated or truncated:
             info.update(self._episode_stats())
+            info["breakdown_episode"] = dict(self._bsum)
 
         return observation, float(reward), terminated, truncated, info
 

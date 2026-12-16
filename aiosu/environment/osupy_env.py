@@ -22,10 +22,19 @@ class OsuPyEnv(BaseGameEnv):
     """
     Gymnasium environment for training an AI to play OsuPy.
 
-    training_mode
+    training_mode  (what the AGENT controls; sets the action layout)
         "relax"    : keys are pressed automatically at the right time
                      (circles AND sliders). The agent only controls the cursor.
-        "standard" : the agent also controls the Z / X keys (4 action dims).
+                     action = [x, y]
+        "autopilot": the cursor follows the notes automatically. The agent
+                     only controls the keys.  action = [key_z, key_x]
+        "standard" : the agent controls everything.
+                     action = [x, y, key_z, key_x]
+
+    auto_aim / auto_click  (playback assists, any training_mode)
+        Override one half of the agent with the scripted version. A
+        "standard" model played with auto_click behaves like relax, with
+        auto_aim like autopilot. The action layout does not change.
 
     action_mode
         "delta"    : action[0:2] = desired cursor velocity in [-1, 1]
@@ -50,8 +59,10 @@ class OsuPyEnv(BaseGameEnv):
         max_acceleration=30000.0,
         key_gate=False,
         no_retreat=False,
+        auto_aim=False,
+        auto_click=False,
     ):
-        if training_mode not in ("standard", "relax"):
+        if training_mode not in ("standard", "relax", "autopilot"):
             raise ValueError(f"Unsupported training mode: {training_mode}")
         if action_mode not in ("absolute", "delta"):
             raise ValueError(f"Unsupported action mode: {action_mode}")
@@ -59,7 +70,7 @@ class OsuPyEnv(BaseGameEnv):
         super().__init__(
             adapter=adapter,
             max_episode_steps=max_episode_steps,
-            action_dim=2 if training_mode == "relax" else 4,
+            action_dim=4 if training_mode == "standard" else 2,
         )
 
         if simulation_rate <= 0:
@@ -76,7 +87,9 @@ class OsuPyEnv(BaseGameEnv):
         self.render_interval = render_interval
         self.training_mode = training_mode
         self.action_mode = action_mode
-        self.action_dim = 2 if training_mode == "relax" else 4
+        self.action_dim = 4 if training_mode == "standard" else 2
+        self.auto_aim = auto_aim
+        self.auto_click = auto_click
 
         # Optional input filters (no retraining needed):
         #   key_gate   : keys are ignored unless an object is due or a slider
@@ -118,6 +131,8 @@ class OsuPyEnv(BaseGameEnv):
         self._relax_prev = {"z": False, "x": False}
         self._relax_done = set()           # object indices already pressed
         self._cmd_keys = (False, False)    # keys the agent asked for (pre-gate)
+        self._ap_i = 0                     # scripted-aim object index
+        self._ap_start = self.cursor.copy()
 
     # ============================================================
     # RESET
@@ -145,6 +160,7 @@ class OsuPyEnv(BaseGameEnv):
         if start is not None:
             self.cursor[:] = start
 
+        self._ap_start = self.cursor.copy()
         self.game.aim(self.cursor[0], self.cursor[1])
 
         return self._build_context(), {}
@@ -268,6 +284,65 @@ class OsuPyEnv(BaseGameEnv):
         return keys["z"], keys["x"]
 
     # ============================================================
+    # WHO CONTROLS WHAT
+    # ============================================================
+
+    @property
+    def agent_controls_aim(self):
+        return self.training_mode in ("relax", "standard") and not self.auto_aim
+
+    @property
+    def agent_controls_keys(self):
+        return self.training_mode in ("standard", "autopilot") and not self.auto_click
+
+    # ============================================================
+    # SCRIPTED AIM (autopilot)
+    # ============================================================
+
+    @staticmethod
+    def _obj_end(obj):
+        return obj["end_time"] if obj["type"] == "slider" else obj["time"]
+
+    @staticmethod
+    def _obj_end_pos(obj):
+        if obj["type"] == "slider":
+            return np.array([obj["end_x"], obj["end_y"]], dtype=np.float64)
+        return np.array([obj["x"], obj["y"]], dtype=np.float64)
+
+    def _scripted_position(self, t):
+        """Smooth path through the notes: glide from the end of the previous
+        object to the next one, arriving exactly at its time; ride the ball
+        on sliders."""
+        objects = self.game.game_state.objects
+
+        while self._ap_i < len(objects) and self._obj_end(objects[self._ap_i]) <= t:
+            self._ap_i += 1
+        if self._ap_i >= len(objects):
+            return self._obj_end_pos(objects[-1])
+
+        obj = objects[self._ap_i]
+        if obj["type"] == "slider" and t >= obj["time"]:
+            return np.array(slider_position(obj, t), dtype=np.float64)
+
+        if self._ap_i == 0:
+            origin, t0 = self._ap_start, max(obj["time"] - 700.0, 0.0)
+        else:
+            prev = objects[self._ap_i - 1]
+            origin, t0 = self._obj_end_pos(prev), self._obj_end(prev)
+
+        span = max(obj["time"] - t0, 1.0)
+        s = min(max((t - t0) / span, 0.0), 1.0)
+        s = s * s * (3.0 - 2.0 * s)  # smoothstep
+        target = np.array([obj["x"], obj["y"]], dtype=np.float64)
+        return origin + (target - origin) * s
+
+    def _scripted_cursor(self):
+        dt = self.simulation_dt / 1000.0
+        new_pos = self._scripted_position(self.current_time)
+        self.velocity = (new_pos - self.cursor) / dt
+        self.cursor = new_pos
+
+    # ============================================================
     # OPTIONAL INPUT FILTERS
     # ============================================================
 
@@ -371,17 +446,23 @@ class OsuPyEnv(BaseGameEnv):
             self.render_clock.tick(self.simulation_rate)
 
         action = np.asarray(action, dtype=np.float32)[: self.action_dim]
+        mode = self.training_mode
 
-        if self.no_retreat and self.action_mode == "delta":
-            action = self._remove_retreat(action)
+        # ---- cursor ----
+        if mode == "autopilot" or self.auto_aim:
+            self._scripted_cursor()
+        else:
+            if self.no_retreat and self.action_mode == "delta":
+                action = self._remove_retreat(action)
+            self._move_cursor(action)
 
-        self._move_cursor(action)
-
-        if self.training_mode == "relax":
+        # ---- keys ----
+        if mode == "relax" or self.auto_click:
             key_z, key_x = self._get_relax_input()
         else:
-            key_z = bool(action[2] > 0.0)
-            key_x = bool(action[3] > 0.0)
+            offset = 2 if mode == "standard" else 0
+            key_z = bool(action[offset] > 0.0)
+            key_x = bool(action[offset + 1] > 0.0)
             self._cmd_keys = (key_z, key_x)
             if self.key_gate:
                 key_z, key_x = self._gate_keys(key_z, key_x)
