@@ -15,7 +15,8 @@ sys.path.insert(0, str(AI_DIR))
 from stable_baselines3 import PPO
 
 from playback import (
-    ROOT_DIR, build_env, build_pool, find_entries, load_run, resolve_run,
+    add_filter_args, apply_filter_args,
+    ROOT_DIR, build_env, build_pool, find_specs, load_run, resolve_run,
 )
 
 
@@ -25,21 +26,29 @@ def main():
     parser.add_argument("--model", choices=["best", "final"], default="best")
     parser.add_argument("--map", default=None,
                         help="substring of a beatmap filename (default: first held-out map)")
+    parser.add_argument("--speed", type=float, default=1.0)
+    parser.add_argument("--mod", choices=["ez", "nm", "hr"], default="nm")
+    parser.add_argument("--hd", action="store_true")
     parser.add_argument("--fast", action="store_true",
                         help="don't limit to real time")
+    add_filter_args(parser)
     args = parser.parse_args()
 
     run_dir = resolve_run(args.run)
     cfg, model_path = load_run(run_dir, args.model)
+    apply_filter_args(cfg, args)
     print(f"Run: {run_dir.name} | model: {model_path.name}")
 
     model = PPO.load(str(model_path), device="cpu")
 
     pool = build_pool(cfg)
-    entries = find_entries(ROOT_DIR, args.map)[:1] if args.map else pool.eval[:1]
+    if args.map:
+        entries = find_specs(ROOT_DIR, args.map, args.speed, args.mod, int(args.hd))[:1]
+    else:
+        entries = pool.eval_specs()[:1]
     if not entries:
         raise SystemExit(f"No beatmap matches '{args.map}'")
-    print(f"Map: {entries[0].name}")
+    print(f"Map: {entries[0].label()}")
 
     env = build_env(
         cfg, pool, sequential=entries,

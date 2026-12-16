@@ -20,7 +20,8 @@ sys.path.insert(0, str(AI_DIR))
 from stable_baselines3 import PPO
 
 from playback import (
-    ROOT_DIR, build_env, build_pool, find_entries, load_run, resolve_run,
+    add_filter_args, apply_filter_args,
+    ROOT_DIR, build_env, build_pool, find_specs, load_run, resolve_run,
 )
 
 
@@ -44,7 +45,7 @@ def play_map(model, cfg, pool, entry):
 
     env.close()
     return {
-        "name": entry.name,
+        "name": entry.label(),
         "reward": total_reward,
         "accuracy": info["accuracy"],
         "300": info["count_300"],
@@ -65,19 +66,28 @@ def main():
     parser.add_argument("--split", choices=["eval", "train"], default="eval")
     parser.add_argument("--map", default=None)
     parser.add_argument("--max-maps", type=int, default=None)
+    parser.add_argument("--speed", type=float, default=1.0)
+    parser.add_argument("--mod", choices=["ez", "nm", "hr"], default="nm")
+    parser.add_argument("--hd", action="store_true")
+    add_filter_args(parser)
     args = parser.parse_args()
 
     run_dir = resolve_run(args.run)
     cfg, model_path = load_run(run_dir, args.model)
+    apply_filter_args(cfg, args)
     print(f"Run: {run_dir.name} | model: {model_path.name}")
 
     model = PPO.load(str(model_path), device="cpu")
     pool = build_pool(cfg)
 
     if args.map:
-        entries = find_entries(ROOT_DIR, args.map)
-    else:
-        entries = pool.eval if args.split == "eval" else pool.train
+        entries = find_specs(ROOT_DIR, args.map, args.speed, args.mod, int(args.hd))
+    elif args.split == "eval":
+        entries = pool.eval_specs()
+    else:  # a reproducible autoplay-style session on training maps
+        import numpy as np_
+        rng = np_.random.default_rng(123)
+        entries = [pool.sample_train(rng) for _ in range(args.max_maps or 8)]
     if args.max_maps:
         entries = entries[: args.max_maps]
     if not entries:
@@ -89,7 +99,7 @@ def main():
     print(f"\n{'map':58} {'acc%':>6} {'300':>4} {'100':>4} {'50':>3} "
           f"{'miss':>4} {'combo':>5} {'sl ok/brk':>9} {'px/s':>5}")
     for r in rows:
-        print(f"{r['name'][-58:]:58} {r['accuracy']:6.1f} {r['300']:4d} "
+        print(f"{r['name'][-70:]:70} {r['accuracy']:6.1f} {r['300']:4d} "
               f"{r['100']:4d} {r['50']:3d} {r['miss']:4d} {r['combo']:5d} "
               f"{r['slider_ok']:4d}/{r['slider_break']:<4d} {r['avg_speed']:5.0f}")
 

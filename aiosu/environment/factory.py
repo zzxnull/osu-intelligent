@@ -38,14 +38,28 @@ DEFAULTS = {
         "training_mode": "relax",     # "relax" | "standard"
         "action_mode": "delta",       # "delta" | "absolute"
         "max_upcoming": 5,
+        "fine_time": False,           # True for standard mode (own clicks)
+        "key_gate": False,            # filter: keys only when a note is due
+        "no_retreat": False,          # filter: never move away from next note
         "episode_seconds": 30,        # random window per episode, 0 = full map
     },
     "maps": {
+        "source": "autoplay",         # "autoplay" | "playlist"
         "dir": "osupy/beatmaps",
-        "include": [],
+        "include": [],                # name filters (substring)
         "exclude": [],
-        "max_jump_speed": 700,        # p95 px/s between objects (difficulty)
+        "playlist": "",               # playlist name when source = playlist
+        # Same keys as osupy's autoplay_config:
+        "autoplay": {
+            "min_length": 1, "max_length": 999999,
+            "min_od": 0, "max_od": 999,
+            "min_difficulty": 0, "max_difficulty": 3.6,
+            "min_speed": 0.9, "max_speed": 1.2,
+            "allow_ez": True, "allow_nm": True,
+            "allow_hr": True, "allow_hd": True,
+        },
         "eval_songs": ["Moon-gate", "Balalaika"],   # never trained on
+        "eval_mods": [{"speed": 1.0, "mod": "nm"}],
     },
     "eval": {
         "frequency": 50000,           # timesteps, 0 = off
@@ -102,7 +116,7 @@ def build_env(
     split      : "train" -> random windows of training maps
                  "eval"  -> held-out maps, full length, in order
     render     : None | "realtime" | "fast"
-    sequential : override sampler mode (e.g. play one specific map)
+    sequential : list of MapSpec to play in order (e.g. one specific map)
     """
     agent = load_agent_config(AI_DIR / cfg["agent_config"])
     move = agent["movement"]
@@ -116,6 +130,7 @@ def build_env(
     adapter = OsuPyAdapter(
         max_upcoming=env_cfg["max_upcoming"],
         velocity_scale=move["max_cursor_speed"],
+        fine_time=env_cfg.get("fine_time", False),
     )
 
     env = OsuPyEnv(
@@ -127,19 +142,22 @@ def build_env(
         action_mode=env_cfg["action_mode"],
         max_cursor_speed=move["max_cursor_speed"],
         max_acceleration=move["max_acceleration"],
+        key_gate=env_cfg.get("key_gate", False),
+        no_retreat=env_cfg.get("no_retreat", False),
     )
 
     if split == "train":
-        entries, mode, seconds = pool.train, "random", env_cfg["episode_seconds"]
+        specs, mode, seconds = None, "random", env_cfg["episode_seconds"]
     else:
-        entries, mode, seconds = pool.eval, "sequential", 0
-        entries = entries[: cfg["eval"]["max_maps"]]
+        specs = pool.eval_specs()[: cfg["eval"]["max_maps"]]
+        mode, seconds = "sequential", 0
 
     if sequential is not None:
-        entries, mode, seconds = sequential, "sequential", 0
+        specs, mode, seconds = sequential, "sequential", 0
 
     env = MapSamplerWrapper(
-        env, entries, mode=mode, episode_seconds=seconds, seed=seed
+        env, pool=pool, specs=specs, mode=mode,
+        episode_seconds=seconds, seed=seed,
     )
     env = RewardWrapper(
         env, reward_manager, game, max_cursor_speed=move["max_cursor_speed"]

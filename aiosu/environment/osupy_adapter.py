@@ -10,7 +10,7 @@ class OsuPyAdapter:
     CURSOR. The agent never has to learn "where am I vs. where is the
     circle" from two absolute coordinates; it is handed the vector.
 
-    Layout (default max_upcoming=5 -> 52 values)
+    Layout (default max_upcoming=5 -> 52 values, 57 with fine_time)
     --------------------------------------------------------------
     GLOBAL [6]
       0,1  cursor x, y                  (0..1, to know where the walls are)
@@ -30,6 +30,9 @@ class OsuPyAdapter:
       4    time until start             (/ time_scale, +-1; <0 = late)
       5,6  end position - cursor        (sliders; = start for circles)
       7    duration                     (/ time_scale, 0..1)
+
+    FINE TIME [max_upcoming]  (only if fine_time=True)
+      time until start of each upcoming object, / fine_scale (150 ms)
     """
 
     OBJECT_FEATURES = 8
@@ -43,6 +46,8 @@ class OsuPyAdapter:
         max_upcoming=5,
         time_scale=1000,
         velocity_scale=2500.0,
+        fine_time=False,
+        fine_scale=150.0,
         **_ignored,  # old kwargs (combo_scale, miss_scale) are accepted
     ):
         self.play_width = play_width
@@ -50,11 +55,18 @@ class OsuPyAdapter:
         self.max_upcoming = max_upcoming
         self.time_scale = time_scale
         self.velocity_scale = velocity_scale
+        # Extra high-resolution "time until hit" per upcoming object
+        # (+-fine_scale ms -> +-1). Needed when the agent must click on its
+        # own: the normal time feature spans 1000 ms, so a +-60 ms hit window
+        # is only ~0.06 of its range.
+        self.fine_time = fine_time
+        self.fine_scale = fine_scale
 
         self.observation_size = (
             self.GLOBAL_FEATURES
             + self.SLIDER_FEATURES
             + max_upcoming * self.OBJECT_FEATURES
+            + (max_upcoming if fine_time else 0)
         )
 
         self.observation_space = spaces.Box(
@@ -142,6 +154,14 @@ class OsuPyAdapter:
         for i in range(self.max_upcoming):
             obj = upcoming[i] if i < len(upcoming) else None
             obs += self._encode_object(obj, cursor, t)
+
+        if self.fine_time:
+            for i in range(self.max_upcoming):
+                if i < len(upcoming):
+                    dt = upcoming[i].get("time", t) - t
+                    obs.append(dt / self.fine_scale)
+                else:
+                    obs.append(1.0)
 
         return np.clip(
             np.asarray(obs, dtype=np.float32), -1.0, 1.0

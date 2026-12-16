@@ -48,6 +48,8 @@ class OsuPyEnv(BaseGameEnv):
         action_mode="absolute",
         max_cursor_speed=2500.0,
         max_acceleration=30000.0,
+        key_gate=False,
+        no_retreat=False,
     ):
         if training_mode not in ("standard", "relax"):
             raise ValueError(f"Unsupported training mode: {training_mode}")
@@ -75,6 +77,14 @@ class OsuPyEnv(BaseGameEnv):
         self.training_mode = training_mode
         self.action_mode = action_mode
         self.action_dim = 2 if training_mode == "relax" else 4
+
+        # Optional input filters (no retraining needed):
+        #   key_gate   : keys are ignored unless an object is due or a slider
+        #                is running (no ghost clicks, no idle holding)
+        #   no_retreat : outside sliders, the cursor may not move AWAY from
+        #                the next object (removes idle drift / corner trips)
+        self.key_gate = key_gate
+        self.no_retreat = no_retreat
 
         # Cursor kinematics (playfield pixels / second).
         self.max_cursor_speed = float(max_cursor_speed)
@@ -107,6 +117,7 @@ class OsuPyEnv(BaseGameEnv):
         self._relax_until = {"z": None, "x": None}
         self._relax_prev = {"z": False, "x": False}
         self._relax_done = set()           # object indices already pressed
+        self._cmd_keys = (False, False)    # keys the agent asked for (pre-gate)
 
     # ============================================================
     # RESET
@@ -182,7 +193,9 @@ class OsuPyEnv(BaseGameEnv):
                 float(self.velocity[0]),
                 float(self.velocity[1]),
             ),
-            "held": (
+            # With key_gate the policy keeps seeing the keys it COMMANDED, so
+            # its input state matches what it saw during training.
+            "held": self._cmd_keys if self.key_gate else (
                 bool(self.game.held_inputs["z"]),
                 bool(self.game.held_inputs["x"]),
             ),
@@ -255,6 +268,63 @@ class OsuPyEnv(BaseGameEnv):
         return keys["z"], keys["x"]
 
     # ============================================================
+    # OPTIONAL INPUT FILTERS
+    # ============================================================
+
+    def _gate_keys(self, key_z, key_x):
+        t = self.current_time
+        window = self.game.game_state.hit_window[0]  # 300 (great) window
+        objects = self.game.game_state.objects
+
+        due = sliding = False
+        for obj in objects[self._ptr:]:
+            if obj["time"] - window > t:
+                break
+            if obj["hit"] or obj["miss"]:
+                continue
+            if obj["type"] == "slider" and obj.get("started", False):
+                sliding = True
+            elif abs(obj["time"] - t) <= window:
+                due = True
+
+        if due:
+            return key_z, key_x
+        if sliding:  # keep holding, but no new presses
+            held = self.game.held_inputs
+            return key_z and held["z"], key_x and held["x"]
+        return False, False
+
+    def _remove_retreat(self, action):
+        objects = self.game.game_state.objects
+        target = None
+        for obj in objects[self._ptr:]:
+            if obj["hit"] or obj["miss"]:
+                continue
+            if obj["type"] == "slider" and obj.get("started", False):
+                return action  # following a slider: no filtering
+            target = obj
+            break
+        if target is None:
+            return action
+
+        to_target = np.array([target["x"], target["y"]]) - self.cursor
+        dist = np.linalg.norm(to_target)
+
+        # Only filter while the note is still far away in time AND space.
+        # Close to the note the agent must be free to brake / correct.
+        if dist < 150.0 or target["time"] - self.current_time < 250.0:
+            return action
+
+        direction = to_target / dist
+        move = np.array(action[:2], dtype=np.float64)
+        along = float(move @ direction)
+        if along < 0.0:  # moving away: keep only the sideways part
+            move = move - along * direction
+        action = np.array(action, dtype=np.float32)
+        action[:2] = np.clip(move, -1.0, 1.0)
+        return action
+
+    # ============================================================
     # CURSOR
     # ============================================================
 
@@ -302,6 +372,9 @@ class OsuPyEnv(BaseGameEnv):
 
         action = np.asarray(action, dtype=np.float32)[: self.action_dim]
 
+        if self.no_retreat and self.action_mode == "delta":
+            action = self._remove_retreat(action)
+
         self._move_cursor(action)
 
         if self.training_mode == "relax":
@@ -309,6 +382,9 @@ class OsuPyEnv(BaseGameEnv):
         else:
             key_z = bool(action[2] > 0.0)
             key_x = bool(action[3] > 0.0)
+            self._cmd_keys = (key_z, key_x)
+            if self.key_gate:
+                key_z, key_x = self._gate_keys(key_z, key_x)
 
         self.game.set_ai_input(
             x=self.cursor[0],

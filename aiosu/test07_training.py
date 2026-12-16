@@ -94,6 +94,7 @@ class HeldOutEvalCallback(BaseCallback):
         self.save_dir = Path(save_dir)
         self.last_eval = 0
         self.best_accuracy = -1.0
+        self.history_path = self.save_dir / "eval_history.csv"
 
     def _on_step(self):
         if self.frequency <= 0:
@@ -105,16 +106,21 @@ class HeldOutEvalCallback(BaseCallback):
         return True
 
     def evaluate(self):
-        rewards, accs, misses, combos = [], [], [], []
+        rewards, accs, misses, combos, ghosts = [], [], [], [], []
 
-        for _ in range(len(self.eval_env.env.entries)):
+        for _ in range(len(self.eval_env.env.specs)):
             reward, info = run_episode(self.model, self.eval_env)
             rewards.append(reward)
             accs.append(info["accuracy"])
             misses.append(info["misses"])
             combos.append(info["max_combo"])
+            ghosts.append(info["ghost_per_object"])
 
         acc = float(np.mean(accs))
+        ghost = float(np.mean(ghosts))
+        # Best-model score: accuracy, minus 10 points per ghost click / object
+        score = acc - 10.0 * ghost
+        self.logger.record("eval/ghost_per_object", ghost)
         self.logger.record("eval/reward", float(np.mean(rewards)))
         self.logger.record("eval/accuracy", acc)
         self.logger.record("eval/misses", float(np.mean(misses)))
@@ -123,11 +129,18 @@ class HeldOutEvalCallback(BaseCallback):
         print(
             f"\n[eval @ {self.num_timesteps:,}] held-out accuracy "
             f"{acc:.1f}% | misses {np.mean(misses):.0f} | "
-            f"reward {np.mean(rewards):.0f}"
+            f"ghost clicks/object {ghost:.2f} | score {score:.1f}"
         )
 
-        if acc > self.best_accuracy:
-            self.best_accuracy = acc
+        new_file = not self.history_path.exists()
+        with open(self.history_path, "a", encoding="utf-8") as f:
+            if new_file:
+                f.write("timesteps,accuracy,misses,max_combo,reward,ghost_per_object\n")
+            f.write(f"{self.num_timesteps},{acc:.3f},{np.mean(misses):.2f},"
+                    f"{np.mean(combos):.1f},{np.mean(rewards):.2f},{ghost:.3f}\n")
+
+        if score > self.best_accuracy:
+            self.best_accuracy = score
             self.model.save(str(self.save_dir / "best_model"))
             print("  new best model saved")
 
@@ -135,6 +148,37 @@ class HeldOutEvalCallback(BaseCallback):
 # --------------------------------------------------
 # HELPERS
 # --------------------------------------------------
+
+def warm_start(model, path):
+    """
+    Copy a trained policy into `model`, even if the action head is bigger
+    (relax 2 outputs -> standard 4 outputs): matching weights are copied,
+    the extra outputs keep their fresh initialisation.
+    """
+    import torch
+
+    source = PPO.load(path, device="cpu").policy.state_dict()
+    target = model.policy.state_dict()
+
+    with torch.no_grad():
+        for key, value in target.items():
+            if key not in source:
+                continue
+            src = source[key]
+            if src.shape == value.shape:
+                value.copy_(src)
+            else:
+                part = tuple(
+                    slice(0, min(a, b)) for a, b in zip(src.shape, value.shape)
+                )
+                value[part] = src[part]
+                # New INPUT columns (e.g. fine_time) start at zero so the
+                # warm-started policy behaves exactly like the old one.
+                if value.ndim == 2 and value.shape[1] > src.shape[1]:
+                    value[:, src.shape[1]:] = 0.0
+                print(f"  partial copy {key}: {tuple(src.shape)} -> {tuple(value.shape)}")
+    model.policy.load_state_dict(target)
+
 
 def create_run_directory(name):
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -150,6 +194,8 @@ def main():
     parser.add_argument("--timesteps", type=int, default=None)
     parser.add_argument("--n-envs", type=int, default=None)
     parser.add_argument("--resume", type=str, default=None)
+    parser.add_argument("--init-from", type=str, default=None,
+                        help="warm start from a model (e.g. relax -> standard)")
     parser.add_argument("--list-maps", action="store_true")
     args = parser.parse_args()
 
@@ -165,12 +211,13 @@ def main():
 
     if args.list_maps:
         print(pool.summary())
-        print("\nTRAIN:")
-        for e in sorted(pool.train, key=lambda e: e.speed):
-            print("  ", e)
-        print("\nEVAL (held-out songs):")
-        for e in pool.eval:
-            print("  ", e)
+        print("\nEVAL EPISODES (held-out songs):")
+        for s in pool.eval_specs():
+            print("  ", s.label())
+        print("\nTRAIN SAMPLES (10 random draws, like one autoplay session):")
+        rng = np.random.default_rng(0)
+        for _ in range(10):
+            print("  ", pool.sample_train(rng).label())
         return
 
     print("\n========================================")
@@ -244,6 +291,10 @@ def main():
             verbose=1,
             **ppo_kwargs,
         )
+
+    if args.init_from:
+        print(f"\nWarm start from {args.init_from}")
+        warm_start(model, args.init_from)
 
     callbacks = [
         CheckpointCallback(

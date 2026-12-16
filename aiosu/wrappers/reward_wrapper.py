@@ -5,7 +5,9 @@ from analysis.movement_analyzer import MovementAnalyzer
 
 # Keys copied to the top level of `info` when an episode ends. VecMonitor
 # stores them in monitor.csv and TensorBoard logging reads them.
-EPISODE_INFO_KEYS = ("accuracy", "misses", "max_combo", "completion")
+EPISODE_INFO_KEYS = (
+    "accuracy", "misses", "max_combo", "completion", "ghost_per_object",
+)
 
 
 class RewardWrapper(gym.Wrapper):
@@ -29,12 +31,19 @@ class RewardWrapper(gym.Wrapper):
 
         self.aim_scale = reward_manager.scale("aim_progress_scale", 0.05)
         self.follow_scale = reward_manager.scale("slider_follow_scale", 0.02)
+        # Penalty for a key press that cannot hit anything ("ghost click").
+        self.ghost_penalty = reward_manager.scale("ghost_click_penalty", 0.05)
+        # Penalty per step for holding a key with nothing to hold it for
+        # (no object due, no running slider). Without it the agent learns to
+        # keep keys down permanently to avoid the ghost-press penalty.
+        self.idle_hold_penalty = reward_manager.scale("idle_hold_penalty", 0.0)
 
         self.movement_analyzer = MovementAnalyzer(
             max_cursor_speed=max_cursor_speed
         )
 
         self._objects_total = 0
+        self._ghosts = 0
 
     # ----------------------------------------------------------
 
@@ -46,6 +55,7 @@ class RewardWrapper(gym.Wrapper):
 
         self.game.get_events()  # drop anything emitted during reset
         self._objects_total = len(self.game.game_state.objects)
+        self._ghosts = 0
 
         return obs, info
 
@@ -81,7 +91,27 @@ class RewardWrapper(gym.Wrapper):
 
     # ----------------------------------------------------------
 
+    def _object_due(self, current_time):
+        """True if an object's 300 (great) hit window is open at current_time."""
+        objects = self.game.game_state.objects
+        window = self.game.game_state.hit_window[0]
+
+        for index in range(self.env.unwrapped._ptr, len(objects)):
+            obj = objects[index]
+            if obj["time"] - window > current_time:
+                return False
+            if obj["hit"] or obj["miss"] or obj.get("started", False):
+                continue
+            if abs(obj["time"] - current_time) <= window:
+                return True
+        return False
+
     def step(self, action):
+        env = self.env.unwrapped
+        time_before = env.current_time
+        keys_before = dict(self.game.held_inputs)
+        due_before = self._object_due(time_before)
+
         observation, _, terminated, truncated, info = self.env.step(action)
 
         events = self.game.get_events()
@@ -125,6 +155,36 @@ class RewardWrapper(gym.Wrapper):
             )
             reward += breakdown["slider_follow"] - before
 
+        # ---- ghost clicks (per step, standard mode only) ----
+        if env.training_mode == "standard":
+            keys_now = self.game.held_inputs
+            pressed = any(
+                keys_now[k] and not keys_before[k] for k in ("z", "x")
+            )
+            if pressed and not due_before:
+                before = breakdown["tapping_efficiency"]
+                self.reward_manager.add_reward(
+                    breakdown, "tapping_efficiency", -self.ghost_penalty
+                )
+                reward += breakdown["tapping_efficiency"] - before
+                info["ghost_click"] = True
+                self._ghosts += 1
+
+        # ---- idle holding (per step, standard mode only) ----
+        if env.training_mode == "standard" and self.idle_hold_penalty > 0:
+            sliding = any(
+                o.get("started", False) and not (o["hit"] or o["miss"])
+                for o in self.game.game_state.objects[env._ptr: env._ptr + 6]
+                if o["type"] == "slider"
+            )
+            held = self.game.held_inputs
+            if (held["z"] or held["x"]) and not due_before and not sliding:
+                before = breakdown["tapping_efficiency"]
+                self.reward_manager.add_reward(
+                    breakdown, "tapping_efficiency", -self.idle_hold_penalty
+                )
+                reward += breakdown["tapping_efficiency"] - before
+
         # ---- info ----
         info = dict(info)
         info["events"] = events
@@ -149,6 +209,7 @@ class RewardWrapper(gym.Wrapper):
             "misses": int(state.misses),
             "max_combo": int(state.max_combo),
             "completion": judged / total,
+            "ghost_per_object": self._ghosts / total,
             "count_300": int(state.count_300),
             "count_100": int(state.count_100),
             "count_50": int(state.count_50),
