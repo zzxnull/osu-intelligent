@@ -274,7 +274,8 @@ class TrainScreen:
         self.cfg_values = {}
         if self.run_dir and (self.run_dir / "configs" / "resolved.json").is_file():
             cfg = store.run_cfg(self.run_dir)
-            self.cfg_values = read_values(cfg, store.read_json(self.run_dir / "configs" / "reward.json", {}))
+            self.cfg_values = read_values(cfg, store.read_json(self.run_dir / "configs" / "reward.json", {}),
+                                          store.read_json(self.run_dir / "configs" / "agent.json", {}))
         self.panel_widgets = []
         x, w, y = 922, 332, 0
         self.headers = []
@@ -537,6 +538,7 @@ class PlayScreen:
         self.audio = False
         self.key_gate = False
         self.pick_speed, self.pick_mod, self.pick_hd = 1.0, "nm", False
+        self.curve = 0.0
         self.ap = {"min_difficulty": 0.0, "max_difficulty": 4.0, "min_speed": 1.0, "max_speed": 1.0,
                    "allow_ez": True, "allow_nm": True, "allow_hr": True, "allow_hd": True,
                    "min_length": 1, "max_length": 999999, "min_od": 0, "max_od": 999}
@@ -621,6 +623,10 @@ class PlayScreen:
         self.ap_toggles = [Button((x + i * 87, 600, 83, 28), lab, (lambda k=k: self.ap.__setitem__(k, not self.ap[k])),
                                   toggled=(lambda k=k: self.ap[k]))
                            for i, (k, lab) in enumerate([("allow_ez", "EZ"), ("allow_nm", "NM"), ("allow_hr", "HR"), ("allow_hd", "HD")])]
+        self.curve_slider = Slider(12, 640, 346, self.fake(
+            "play.curve", "Autopilot curve (deg, + right / - left)", -90, 90, 5,
+            tip="Scripted arc between notes when the gap is > 350 ms. Streams stay straight"),
+            lambda: self.curve, lambda k, v: setattr(self, "curve", v))
         self.map_list = ListView((372, 86, 330, 640), self.map_rows, self.on_map, "no beatmaps found")
         self.playlist_list = ListView((372, 86, 330, 640), lambda: [(p, "playlist", None) for p in self.playlists],
                                       lambda i: setattr(self, "playlist_i", i), "no playlists")
@@ -716,7 +722,8 @@ class PlayScreen:
         m = self.models[self.model_i]
         ok = self.preview.start(m["run_dir"], m["path"], spec, assist=self.assist, tick=self.tick,
                                 audio=self.audio and self.audio_ok(), key_gate=self.key_gate,
-                                fast=self.playback == "fast")
+                                fast=self.playback == "fast",
+                                curve=self.curve if self.assist == "autopilot" else 0.0)
         self.session_next_at = None
         if not ok:
             self.app.toast(self.preview.error)
@@ -733,6 +740,8 @@ class PlayScreen:
     def active_widgets(self):
         w = [self.model_list, self.search] if False else [self.model_list]
         w += self.mode_btns + self.src_btns + self.opts + [self.audio_btn, self.gate_btn] + self.ctl
+        if self.assist == "autopilot":
+            w.append(self.curve_slider)
         if self.source == "map":
             w += [self.search, self.map_list] + self.pick_widgets
         elif self.source == "autoplay":
@@ -776,6 +785,10 @@ class PlayScreen:
             self.map_list.draw(s)
             for w in self.pick_widgets:
                 w.draw(s)
+        if self.assist == "autopilot":
+            self.curve_slider.draw(s)
+        if self.source == "map":
+            pass
         elif self.source == "autoplay":
             text(s, "Autoplay-style session: each map gets a random speed / mod within these limits",
                  (372, 48), DIM, 12, width=330)

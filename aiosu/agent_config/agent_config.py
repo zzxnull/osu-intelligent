@@ -114,13 +114,17 @@ def validate_agent_config(config):
 
     # Tapping
     tapping = config["tapping"]
+    # Optional newer field (older agent.json copies lack it): hard press-rate
+    # limit enforced by the environment, 0 = unlimited.
+    tapping.setdefault("limit_kps", 0.0)
 
     _check_keys(
         tapping,
         {
             "style",
             "max_kps",
-            "alternation_preference"
+            "alternation_preference",
+            "limit_kps"
         },
         "Tapping"
     )
@@ -129,6 +133,8 @@ def validate_agent_config(config):
         raise ValueError(
             f"Invalid tapping style: {tapping['style']}"
         )
+
+    _check_number(tapping["limit_kps"], "limit_kps", minimum=0, maximum=60)
 
     _check_number(
         tapping["max_kps"],

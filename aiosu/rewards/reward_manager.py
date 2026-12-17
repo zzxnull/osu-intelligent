@@ -8,6 +8,7 @@ OBJECTIVES = {
     "combo",
     "slider_tracking",
     "slider_follow",
+    "style_curve",
     "aim_precision",
     "movement_smoothness",
     "cursor_speed",
@@ -18,6 +19,12 @@ OBJECTIVES = {
 class RewardManager:
 
     def __init__(self, config):
+        # Older reward.json copies lack newer objectives: add them disabled
+        # (style_curve is enabled: curve_weight, default 0, is its real switch).
+        if isinstance(config.get("objectives"), dict):
+            for name in OBJECTIVES:
+                config["objectives"].setdefault(
+                    name, {"enabled": name == "style_curve", "weight": 1.0})
         self.config = config
         self.validate_config()
 

@@ -44,6 +44,7 @@ DEFAULTS = {
         "no_retreat": False,          # filter: never move away from next note
         "auto_aim": False,            # playback assist (autopilot)
         "auto_click": False,          # playback assist (relax)
+        "script_curve": 0.0,          # autopilot arc in degrees (+ right, - left)
         "episode_seconds": 30,        # random window per episode, 0 = full map
     },
     "maps": {
@@ -158,6 +159,8 @@ def build_env(
         no_retreat=env_cfg.get("no_retreat", False),
         auto_aim=env_cfg.get("auto_aim", False),
         auto_click=env_cfg.get("auto_click", False),
+        limit_kps=agent.get("tapping", {}).get("limit_kps", 0.0),
+        script_curve=env_cfg.get("script_curve", 0.0),
     )
 
     if split == "train":

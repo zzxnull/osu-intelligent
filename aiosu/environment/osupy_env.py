@@ -1,4 +1,5 @@
 # ai/environment/osupy_env.py
+import math
 import sys
 from pathlib import Path
 
@@ -61,6 +62,8 @@ class OsuPyEnv(BaseGameEnv):
         no_retreat=False,
         auto_aim=False,
         auto_click=False,
+        limit_kps=0.0,
+        script_curve=0.0,
     ):
         if training_mode not in ("standard", "relax", "autopilot"):
             raise ValueError(f"Unsupported training mode: {training_mode}")
@@ -90,6 +93,11 @@ class OsuPyEnv(BaseGameEnv):
         self.action_dim = 4 if training_mode == "standard" else 2
         self.auto_aim = auto_aim
         self.auto_click = auto_click
+        # Abilities. limit_kps: max key presses per second for the AGENT's
+        # keys (0 = unlimited). script_curve: degrees of arc for the scripted
+        # autopilot cursor (+ = bows to the right, 0 = straight).
+        self.limit_kps = float(limit_kps or 0.0)
+        self.script_curve = float(script_curve or 0.0)
 
         # Optional input filters (no retraining needed):
         #   key_gate   : keys are ignored unless an object is due or a slider
@@ -123,6 +131,18 @@ class OsuPyEnv(BaseGameEnv):
     # INTERNAL STATE
     # ============================================================
 
+    def set_abilities(self, changes):
+        """Live edit from the studio: max_cursor_speed, max_acceleration,
+        limit_kps. (The adapter keeps its own velocity scale, so the policy's
+        observation does not change when the cap changes.)"""
+        if "max_cursor_speed" in changes:
+            self.max_cursor_speed = float(changes["max_cursor_speed"])
+        if "max_acceleration" in changes:
+            self.max_acceleration = float(changes["max_acceleration"]) or None
+        if "limit_kps" in changes:
+            self.limit_kps = float(changes["limit_kps"] or 0.0)
+        return True
+
     def _reset_runtime_state(self):
         self.cursor = np.array([PLAY_W / 2, PLAY_H / 2], dtype=np.float64)
         self.velocity = np.zeros(2, dtype=np.float64)  # px / s
@@ -132,6 +152,7 @@ class OsuPyEnv(BaseGameEnv):
         self._relax_done = set()           # object indices already pressed
         self._cmd_keys = (False, False)    # keys the agent asked for (pre-gate)
         self._ap_i = 0                     # scripted-aim object index
+        self._last_tap = -1e9              # time of the last agent key press
         self._ap_start = self.cursor.copy()
 
     # ============================================================
@@ -334,7 +355,19 @@ class OsuPyEnv(BaseGameEnv):
         s = min(max((t - t0) / span, 0.0), 1.0)
         s = s * s * (3.0 - 2.0 * s)  # smoothstep
         target = np.array([obj["x"], obj["y"]], dtype=np.float64)
-        return origin + (target - origin) * s
+        pos = origin + (target - origin) * s
+
+        # Optional arc in slow sections (gap > 350 ms): sagitta of a circular arc
+        # that leaves the chord at `script_curve` degrees.
+        if self.script_curve and span > 350.0:
+            chord = target - origin
+            length = float(np.hypot(*chord))
+            if length > 1.0:
+                bulge = 0.5 * length * math.tan(math.radians(abs(self.script_curve)) / 2.0)
+                right = np.array([-chord[1], chord[0]]) / length   # screen coords (y down)
+                sign = 1.0 if self.script_curve > 0 else -1.0
+                pos = pos + sign * bulge * math.sin(math.pi * s) * right
+        return pos
 
     def _scripted_cursor(self):
         dt = self.simulation_dt / 1000.0
@@ -368,6 +401,22 @@ class OsuPyEnv(BaseGameEnv):
             held = self.game.held_inputs
             return key_z and held["z"], key_x and held["x"]
         return False, False
+
+    def _limit_taps(self, key_z, key_x):
+        """A new press is ignored if it comes sooner than 1/limit_kps after
+        the previous one (holding is unaffected)."""
+        gap = 1000.0 / self.limit_kps
+        held = self.game.held_inputs
+        out = []
+        for key, name in ((key_z, "z"), (key_x, "x")):
+            rising = key and not held[name]
+            if rising:
+                if self.current_time - self._last_tap < gap:
+                    key = False
+                else:
+                    self._last_tap = self.current_time
+            out.append(key)
+        return out[0], out[1]
 
     def _remove_retreat(self, action):
         objects = self.game.game_state.objects
@@ -466,6 +515,8 @@ class OsuPyEnv(BaseGameEnv):
             self._cmd_keys = (key_z, key_x)
             if self.key_gate:
                 key_z, key_x = self._gate_keys(key_z, key_x)
+            if self.limit_kps > 0:
+                key_z, key_x = self._limit_taps(key_z, key_x)
 
         self.game.set_ai_input(
             x=self.cursor[0],

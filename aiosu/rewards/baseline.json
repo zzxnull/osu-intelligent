@@ -39,6 +39,10 @@
         "tapping_efficiency": {
             "enabled": false,
             "weight": 0.2
+        },
+        "style_curve": {
+            "enabled": false,
+            "weight": 1.0
         }
     }
 }

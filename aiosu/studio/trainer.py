@@ -40,7 +40,8 @@ class StudioCallback(BaseCallback):
         self.start_steps = start_steps
 
         reward_cfg = store.read_json(self.run / "configs" / "reward.json", {})
-        self.values = read_values(cfg, reward_cfg)
+        agent_cfg = store.read_json(self.run / "configs" / "agent.json", {})
+        self.values = read_values(cfg, reward_cfg, agent_cfg)
         self.base_lr = self.values["ppo.learning_rate"]
 
         self.ctl_offset = 0
@@ -89,6 +90,18 @@ class StudioCallback(BaseCallback):
 
         if group == "reward":
             self.vec.env_method("set_reward_params", {".".join(param.parts): value})
+        elif group == "agent":
+            name = {"max_cursor_speed": "max_cursor_speed", "max_acceleration": "max_acceleration",
+                    "limit_kps": "limit_kps"}[param.parts[-1]]
+            self.vec.env_method("set_abilities", {name: value})
+            # keep the run's agent.json in sync so playback / snapshots use it
+            path = self.run / "configs" / "agent.json"
+            agent = store.read_json(path, {})
+            node = agent
+            for part in param.parts[:-1]:
+                node = node.setdefault(part, {})
+            node[param.parts[-1]] = value
+            store.write_json(path, agent)
         elif key.startswith("maps.autoplay."):
             self.vec.env_method("set_autoplay", {key.split(".")[-1]: value})
             self.pool.update_autoplay({key.split(".")[-1]: value})

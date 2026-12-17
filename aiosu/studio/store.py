@@ -70,11 +70,14 @@ def read_lines(path, offset=0):
 
 
 # ------------------------------------------------------------------ runs
-def run_cfg(run_dir):
-    """Training config of a run, pointing at the run's own agent/reward copies."""
+def run_cfg(run_dir, agent_json=None):
+    """Training config of a run, pointing at the run's own agent/reward copies.
+    agent_json: use these abilities instead (a snapshot keeps the abilities it
+    was trained with)."""
     run_dir = Path(run_dir)
     cfg = load_training_config(run_dir / "configs" / "resolved.json")
-    cfg["agent_config"] = str((run_dir / "configs" / "agent.json").relative_to(AI_DIR))
+    agent_path = Path(agent_json) if agent_json and Path(agent_json).is_file() else run_dir / "configs" / "agent.json"
+    cfg["agent_config"] = str(agent_path.relative_to(AI_DIR))
     cfg["reward_config"] = str((run_dir / "configs" / "reward.json").relative_to(AI_DIR))
     return cfg
 
@@ -167,6 +170,9 @@ def save_snapshot(run_dir, model, snap_id, label="", note="", reason="manual", e
     }
     meta.update(extra or {})
     write_json(snap / "meta.json", meta)
+    agent = Path(run_dir) / "configs" / "agent.json"
+    if agent.is_file():
+        shutil.copy2(agent, snap / "agent.json")
     return snap
 
 

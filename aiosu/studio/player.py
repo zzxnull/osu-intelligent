@@ -92,12 +92,14 @@ class Preview:
 
     # ------------------------------------------------------------ session
     def start(self, run_dir, model_path, spec, assist="full", tick=None,
-              audio=False, key_gate=False, fast=False):
+              audio=False, key_gate=False, fast=False, curve=0.0):
         """assist: full | relax | autopilot (what is automated at playback)."""
         self.stop_audio()
         self.error = ""
         try:
-            cfg = store.run_cfg(run_dir)
+            # a snapshot carries the abilities it was trained with
+            cfg = store.run_cfg(run_dir, Path(model_path).with_name("agent.json"))
+            cfg["env"]["script_curve"] = float(curve)
             if tick:
                 cfg["simulation_rate"] = int(tick)
             mode = cfg["env"]["training_mode"]

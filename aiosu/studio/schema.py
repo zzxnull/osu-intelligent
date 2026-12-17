@@ -27,14 +27,15 @@ class Param:
 
     @property
     def root(self):
-        return "reward" if self.key.startswith("reward.") else "cfg"
+        head = self.key.split(".")[0]
+        return head if head in ("reward", "agent") else "cfg"
 
     @property
     def parts(self):
         if self.path is not None:
             return self.path
         parts = self.key.split(".")
-        return tuple(parts[1:]) if self.root == "reward" else tuple(parts)
+        return tuple(parts) if self.root == "cfg" else tuple(parts[1:])
 
 
 def _w(obj, label, tip):
@@ -61,6 +62,25 @@ PARAMS = [
           tip="Per-step cost of holding a key with nothing to hold it for", default=0.0),
     Param("reward.timing_scale_ms", "Timing scale (ms)", "Reward", "float", 20, 200, 5,
           tip="How fast the timing reward falls off", default=100.0),
+
+    # ---------------- style ----------------
+    Param("reward.curve_weight", "Curve style strength", "Style", "float", 0, 0.5, 0.01,
+          tip="0 = off. Pays the agent for moving at the angle below in SLOW sections only "
+              "(gap between notes > 350 ms, no slider). Streams are never affected.", default=0.0),
+    Param("reward.curve_angle", "Curve angle (deg)", "Style", "float", -90, 90, 5,
+          tip="Angle between movement and the straight line to the note. 0 = straight, "
+              "+ bows right, - bows left", default=0.0),
+    Param("reward.curve_range", "Curve tolerance (+-deg)", "Style", "float", 5, 60, 5,
+          tip="No penalty inside angle +- tolerance", default=20.0),
+
+    # ---------------- abilities ----------------
+    Param("agent.movement.max_cursor_speed", "Max cursor speed (px/s)", "Abilities", "float",
+          500, 6000, 100, tip="Small live changes are fine; for big ones fork a snapshot "
+          "so the agent can re-adapt", default=2500.0),
+    Param("agent.movement.max_acceleration", "Max acceleration (px/s²)", "Abilities", "float",
+          5000, 100000, 1000, log=True, tip="Lower = heavier, floatier cursor", default=30000.0),
+    Param("agent.tapping.limit_kps", "Tap rate limit (presses/s, 0 = off)", "Abilities", "float",
+          0, 20, 1, tip="Presses faster than this are ignored. Applies to training: a model must be trained with it (fork a snapshot)", default=0.0),
 
     # ---------------- learning ----------------
     Param("ppo.learning_rate", "Learning rate", "Learning", "float", 1e-5, 1e-3, 0, log=True,
@@ -145,11 +165,12 @@ def set_path(root, parts, value):
     node[parts[-1]] = value
 
 
-def read_values(cfg, reward_cfg, only_live=True):
-    """Effective values of all parameters from a cfg + reward json."""
+def read_values(cfg, reward_cfg, agent_cfg=None, only_live=True):
+    """Effective values of all parameters from a cfg + reward json + agent json."""
     out = {}
+    roots = {"reward": reward_cfg, "agent": agent_cfg or {}, "cfg": cfg}
     for p in (LIVE if only_live else PARAMS):
-        root = reward_cfg if p.root == "reward" else cfg
+        root = roots[p.root]
         out[p.key] = get_path(root, p.parts, p.default)
     return out
 

@@ -1,4 +1,7 @@
+import math
+
 import gymnasium as gym
+import numpy as np
 
 from core.timing import slider_position
 from analysis.movement_analyzer import MovementAnalyzer
@@ -37,6 +40,7 @@ class RewardWrapper(gym.Wrapper):
         # (no object due, no running slider). Without it the agent learns to
         # keep keys down permanently to avoid the ghost-press penalty.
         self.idle_hold_penalty = reward_manager.scale("idle_hold_penalty", 0.0)
+        self._read_curve()
 
         self.movement_analyzer = MovementAnalyzer(
             max_cursor_speed=max_cursor_speed
@@ -63,6 +67,42 @@ class RewardWrapper(gym.Wrapper):
 
     # ----------------------------------------------------------
 
+    def _read_curve(self):
+        rm = self.reward_manager
+        self.curve_angle = rm.scale("curve_angle", 0.0)       # degrees, + = bow to the right
+        self.curve_range = rm.scale("curve_range", 20.0)      # +- tolerance, degrees
+        self.curve_weight = rm.scale("curve_weight", 0.0)     # 0 = off
+
+    def _curve_score(self, env, target, target_id, current_time):
+        """
+        Style reward for SLOW sections only: the angle between the cursor's
+        velocity and the straight line to the next note. A constant offset
+        draws a smooth spiral that still lands on the note. Skipped when the
+        gap since the previous note is < 350 ms (streams / flow aim), during
+        sliders and for the last 60 px of the approach.
+        Returns a score in [-1, 1] or None when not applicable.
+        """
+        objects = self.game.game_state.objects
+        obj = objects[target_id]
+        if target_id > 0:
+            prev = objects[target_id - 1]
+            prev_end = prev["end_time"] if prev["type"] == "slider" else prev["time"]
+            gap = obj["time"] - prev_end
+        else:
+            gap = obj["time"] - current_time
+        if gap < 350.0:
+            return None
+        line = np.array(target) - env.cursor
+        dist = float(np.hypot(*line))
+        speed = float(np.hypot(*env.velocity))
+        if dist < 60.0 or speed < 300.0:
+            return None
+        cross = line[0] * env.velocity[1] - line[1] * env.velocity[0]
+        dot = float(line @ env.velocity)
+        theta = math.degrees(math.atan2(cross, dot))          # + = right of the line
+        excess = max(abs(theta - self.curve_angle) - self.curve_range, 0.0)
+        return 1.0 - 2.0 * min(excess / 45.0, 1.0)
+
     def set_reward_params(self, params):
         """Live edit from the studio. Keys are dotted paths inside the reward
         JSON, e.g. "ghost_click_penalty" or "objectives.hit_quality.weight"."""
@@ -77,6 +117,7 @@ class RewardWrapper(gym.Wrapper):
         self.follow_scale = rm.scale("slider_follow_scale", 0.02)
         self.ghost_penalty = rm.scale("ghost_click_penalty", 0.05)
         self.idle_hold_penalty = rm.scale("idle_hold_penalty", 0.0)
+        self._read_curve()
         return True
 
     # ----------------------------------------------------------
@@ -174,6 +215,17 @@ class RewardWrapper(gym.Wrapper):
                 breakdown, "slider_follow", sign * self.follow_scale
             )
             reward += breakdown["slider_follow"] - before
+
+        # ---- style: curved movement in free time ----
+        if self.curve_weight > 0 and env.agent_controls_aim and target_id is not None \
+                and active_slider is None:
+            score = self._curve_score(env, target, target_id, current_time)
+            if score is not None:
+                before = breakdown["style_curve"]
+                self.reward_manager.add_reward(
+                    breakdown, "style_curve", self.curve_weight * score
+                )
+                reward += breakdown["style_curve"] - before
 
         # ---- ghost clicks (per step, standard mode only) ----
         if env.agent_controls_keys:
