@@ -114,9 +114,12 @@ PARAMS = [
 
     # ---------------- curriculum ----------------
     Param("curriculum.enabled", "Auto-curriculum", "Curriculum", "bool",
-          tip="Raise the star cap when the held-out score is high", default=False),
-    Param("curriculum.threshold", "Accuracy needed (%)", "Curriculum", "float", 50, 100, 1,
-          default=90.0),
+          tip="Raise the star cap when recent TRAINING accuracy is high (checked every rollout, "
+              "needs 40+ episodes since the last raise). Min stars follows at half speed.",
+          default=False),
+    Param("curriculum.threshold", "Accuracy needed (%, training)", "Curriculum", "float", 50, 100, 1,
+          tip="Mean accuracy of the recent training episodes (stochastic policy: a bit below the "
+              "held-out number)", default=88.0),
     Param("curriculum.step", "Stars per raise", "Curriculum", "float", 0.1, 1.0, 0.1, default=0.3),
     Param("curriculum.cap", "Star cap", "Curriculum", "float", 1, 10, 0.1, default=6.0),
 

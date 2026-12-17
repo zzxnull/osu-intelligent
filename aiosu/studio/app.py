@@ -105,8 +105,8 @@ class App:
         self.tab = tab
         self.screens[tab].on_enter()
 
-    def open_new_run(self, start_from=None):
-        self.modal = NewRunModal(self, start_from)
+    def open_new_run(self, start_from=None, preset=None):
+        self.modal = NewRunModal(self, start_from, preset)
 
     def ask_text(self, title, initial, on_ok):
         box = TextInput((W // 2 - 220, H // 2 - 20, 440, 34), "", initial, 60)
@@ -176,7 +176,8 @@ class TrainScreen:
         self.status = None
         self.metrics, self.m_off = [], 0
         self.events, self.e_off = [], 0
-        self.pending = {}
+        self.queued = {}          # key -> (value, wall): edits not yet confirmed by the trainer
+        self.c_off = 0
         self.collapsed = {"Housekeeping", "Curriculum", "Maps"}
         self.scroll = 0
         self.viewport_on = True
@@ -224,7 +225,8 @@ class TrainScreen:
     def select(self, run_dir):
         self.run_dir = Path(run_dir)
         self.metrics, self.m_off, self.events, self.e_off = [], 0, [], 0
-        self.pending.clear()
+        self.queued.clear()
+        self.c_off = 0
         self.preview.done, self.preview.env = True, None
         self.status = store.read_status(self.run_dir)
         self.build_panel()
@@ -256,15 +258,40 @@ class TrainScreen:
             store.set_param(self.run_dir, "viewport.publish_every", 2 if self.viewport_on else 0)
         self.preview.done = True
 
+    def send(self, key, value):
+        rec = store.set_param(self.run_dir, key, value)
+        self.queued[key] = (value, rec["wall"])
+
     def commit(self, key, value):
         if self.run_dir is None:
             return
-        store.set_param(self.run_dir, key, value)
-        self.pending[key] = (value, time.time())
+        # Keep min <= max so the map sampler can never end up with nothing to play.
+        link = {"maps.autoplay.min_difficulty": ("maps.autoplay.max_difficulty", +1, 0.5, 0.5, 10),
+                "maps.autoplay.max_difficulty": ("maps.autoplay.min_difficulty", -1, 0.5, 0.0, 10),
+                "maps.autoplay.min_speed": ("maps.autoplay.max_speed", +1, 0.1, 0.5, 2.0),
+                "maps.autoplay.max_speed": ("maps.autoplay.min_speed", -1, 0.1, 0.5, 2.0)}.get(key)
+        if link:
+            other, direction, gap, lo, hi = link
+            current = self.value(other)
+            if direction > 0 and value > current:
+                self.send(other, round(min(value + gap, hi), 2))
+                self.app.toast("Max was raised together with min so the range stays valid")
+            elif direction < 0 and value < current:
+                self.send(other, round(max(value - gap, lo), 2))
+                self.app.toast("Min was lowered together with max so the range stays valid")
+        self.send(key, value)
+
+    def applied_wall(self):
+        return (self.status or {}).get("applied_wall", 0.0)
+
+    def is_pending(self, key):
+        q = self.queued.get(key)
+        return bool(q and q[1] > self.applied_wall())
 
     def value(self, key):
-        if key in self.pending:
-            return self.pending[key][0]
+        q = self.queued.get(key)
+        if q and q[1] > self.applied_wall():      # waiting for the trainer: show what you asked for
+            return q[0]
         if self.status and key in (self.status.get("values") or {}):
             return self.status["values"][key]
         return self.cfg_values.get(key, BY_KEY[key].default)
@@ -293,6 +320,7 @@ class TrainScreen:
                     wd = Toggle(x, y, w, p, get, self.commit)
                 else:
                     wd = Slider(x, y, w, p, get, self.commit)
+                wd.pending = (lambda k=p.key: self.is_pending(k))
                 self.panel_widgets.append(wd)
                 y += wd.rect.h + 4
             y += 6
@@ -335,9 +363,13 @@ class TrainScreen:
             self.metrics += new
             new, self.e_off = store.read_lines(self.run_dir / "events.jsonl", self.e_off)
             self.events += new
-            for k in [k for k, (v, t) in self.pending.items()
-                      if now - t > 4 or (self.status and (self.status.get("values") or {}).get(k) == v)]:
-                self.pending.pop(k)
+            for e in new:
+                if e["kind"] in ("error", "warning", "curriculum"):
+                    self.app.toast(e["message"])
+            ctl, self.c_off = store.read_lines(self.run_dir / "control.jsonl", self.c_off)
+            for rec in ctl:
+                if rec["type"] == "set":
+                    self.queued[rec["key"]] = (rec["value"], rec["wall"])
         self.update_viewport(dt)
 
     def update_viewport(self, dt):
@@ -473,15 +505,21 @@ def now_gt(obj, attr, interval):
 
 # ====================================================================== NEW RUN
 class NewRunModal(Modal):
-    def __init__(self, app, start_from=None):
+    def __init__(self, app, start_from=None, preset=None):
         self.app = app
         presets = sorted((AI_DIR / "training").glob("*.json"))
-        self.preset_names = [p.stem for p in presets]
+        self.preset_of = {}
+        for pth in presets:
+            mode = store.read_json(pth, {}).get("env", {}).get("training_mode", "relax")
+            note = {"relax": "AI aims, clicks are automatic", "standard": "AI aims AND clicks",
+                    "autopilot": "AI clicks, aim is automatic"}.get(mode, mode)
+            self.preset_of[f"{pth.stem}: {note}"] = pth.stem
+        self.preset_names = list(self.preset_of)
         self.models = [{"title": "fresh start", "path": None}] + gather_models()
         self.model_titles = [m["title"] + (f"  [{m['sub'].split(' · ')[1]}]" if m.get("sub") else "") for m in self.models]
         self.f = {
-            "preset": "standard" if start_from and "standard" in str(start_from) else self.preset_names[0],
-            "tick": 60, "envs": 4, "steps": 500000,
+            "preset": next((n for n in self.preset_names if n.startswith((preset or "default") + ":")), self.preset_names[0]),
+            "tick": 60, "envs": 4, "steps": 3000000,
             "start": self.model_titles[0],
         }
         if start_from:
@@ -489,7 +527,7 @@ class NewRunModal(Modal):
                 if m["path"] == start_from:
                     self.f["start"] = t
         x, w = W // 2 - 240, 480
-        self.name = TextInput((x, 250, w, 32), "Name", self.f["preset"] + "_run")
+        self.name = TextInput((x, 250, w, 32), "Name", self.preset_of[self.f["preset"]] + "_run")
         c = lambda y, label, key, choices, tip="": Choice(
             (x, y, w, 30), label, choices, lambda k=key: self.f[k], lambda v, k=key: self.set(k, v), tip)
         widgets = [
@@ -497,7 +535,7 @@ class NewRunModal(Modal):
             c(290, "Preset", "preset", self.preset_names, "training/*.json: relax = aim only, standard = aim + clicks"),
             c(324, "Tick rate (tps)", "tick", [30, 60, 90, 120, 144], "Policies only play well at the tick rate they trained at"),
             c(358, "Parallel envs", "envs", [1, 2, 3, 4, 6, 8], "Roughly one per physical core"),
-            c(392, "Session steps", "steps", [100000, 250000, 500000, 1000000, 2000000], "Editable later while training"),
+            c(392, "Session steps", "steps", [250000, 500000, 1000000, 2000000, 3000000, 5000000, 10000000], "How long this session trains. Editable later while it runs (Learning > Session length)"),
             c(426, "Start from", "start", self.model_titles, "Same shapes: resumes. Different shapes: warm start"),
         ]
         buttons = [Button((x, 474, 230, 34), "Create and start", self.create, "accent"),
@@ -511,7 +549,7 @@ class NewRunModal(Modal):
     def create(self):
         model = self.models[self.model_titles.index(self.f["start"])]
         run = store.create_run(
-            self.name.value or "run", AI_DIR / "training" / f"{self.f['preset']}.json",
+            self.name.value or "run", AI_DIR / "training" / f"{self.preset_of[self.f['preset']]}.json",
             overrides={"simulation_rate": self.f["tick"], "n_envs": self.f["envs"],
                        "total_timesteps": self.f["steps"], "horizon_seconds": 1.67},
             start_from=model["path"],
@@ -636,7 +674,15 @@ class PlayScreen:
                    enabled=lambda: self.preview.env is not None and not self.preview.done),
             Button((952, 696, 100, 34), "Next", self.next_map, enabled=lambda: self.source != "map" and self.model_i >= 0),
             Button((1058, 696, 100, 34), "Stop", self.stop, "danger"),
+            Button((1164, 696, 100, 34), "Train clicks…", self.train_clicks, enabled=self.relax_only,
+                   tip="This model only plays Relax. Make a run that also learns the clicks, starting from it"),
         ]
+
+    def relax_only(self):
+        return self.model_i >= 0 and self.mode_choices == ["relax"]
+
+    def train_clicks(self):
+        self.app.open_new_run(start_from=self.models[self.model_i]["path"], preset="standard")
 
     def audio_ok(self):
         speed = self.pick_speed if self.source == "map" else (self.ap["min_speed"] if self.ap["min_speed"] == self.ap["max_speed"] else 0)
@@ -805,7 +851,14 @@ class PlayScreen:
         if p.env is not None:
             s.blit(pygame.transform.smoothscale(p.surface, vp.size), vp)
         else:
-            text(s, p.error or "Pick a model, a mode and a map, then press Play", vp.center, BAD if p.error else DIM, 14, "mc", vp.w - 30)
+            if p.error:
+                text(s, p.error, vp.center, BAD, 14, "mc", vp.w - 30)
+            elif self.relax_only():
+                text(s, "This model is relax-type: the keys are automatic.", (vp.centerx, vp.centery - 24), WARN, 15, "mc")
+                text(s, "To play without relax, train it to click: press 'Train clicks…'", (vp.centerx, vp.centery + 2), DIM, 14, "mc")
+                text(s, "(New run, preset 'standard', start from this model)", (vp.centerx, vp.centery + 24), DIM, 13, "mc")
+            else:
+                text(s, "Pick a model, a mode and a map, then press Play", vp.center, DIM, 14, "mc", vp.w - 30)
         y = 472
         if p.spec is not None:
             st = p.stats
@@ -867,7 +920,9 @@ class SnapshotScreen:
         self.app.goto("play")
 
     def fork(self):
-        self.app.open_new_run(start_from=self.sel["path"])
+        cfg = store.read_json(Path(self.sel["run_dir"]) / "configs" / "resolved.json", {})
+        mode = cfg.get("env", {}).get("training_mode", "relax")
+        self.app.open_new_run(start_from=self.sel["path"], preset="standard" if mode == "standard" else "default")
 
     def rename(self):
         snap = self.sel

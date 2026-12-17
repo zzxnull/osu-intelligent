@@ -3,7 +3,7 @@
     "agent_config": "agents/configs/default.json",
     "reward_config": "rewards/relax.json",
     "simulation_rate": 60,
-    "total_timesteps": 500000,
+    "total_timesteps": 3000000,
     "checkpoint_frequency": 100000,
     "seed": 42,
     "n_envs": 4,
@@ -66,5 +66,8 @@
         "gae_lambda": 0.95,
         "clip_range": 0.2,
         "ent_coef": 0.0
+    },
+    "curriculum": {
+        "threshold": 88.0
     }
 }

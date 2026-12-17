@@ -94,6 +94,7 @@ class Slider:
         self.rect = pygame.Rect(x, y, w, self.H)
         self.p, self.get, self.commit = param, get, commit
         self.drag, self.local = False, None
+        self.pending = None          # callable -> True while the edit is queued
 
     def _frac(self, v):
         p = self.p
@@ -124,6 +125,10 @@ class Slider:
         v = self.p.default if v is None else v
         text(surf, self.p.label, (r.x, r.y), TEXT, 13, width=r.w - 70)
         text(surf, fmt(v), (r.right, r.y), ACCENT if self.drag else DIM, 13, "tr")
+        if self.pending and self.pending():
+            pygame.draw.circle(surf, WARN, (r.x - 7, r.y + 8), 4)
+            if hover(r):
+                TIP[0] = "queued: the trainer applies it at the end of the current rollout (or when it starts)"
         t = self.track(dy)
         pygame.draw.rect(surf, PANEL2, t, border_radius=4)
         f = min(max(self._frac(float(v)), 0), 1)
@@ -154,9 +159,12 @@ class Toggle:
     def __init__(self, x, y, w, param, get, commit):
         self.rect = pygame.Rect(x, y, w, self.H)
         self.p, self.get, self.commit = param, get, commit
+        self.pending = None
 
     def draw(self, surf, dy=0):
         r = self.rect.move(0, dy)
+        if self.pending and self.pending():
+            pygame.draw.circle(surf, WARN, (r.x - 7, r.centery), 4)
         on = bool(self.get() if self.get() is not None else self.p.default)
         text(surf, self.p.label, (r.x, r.centery), TEXT, 13, "ml", r.w - 50)
         sw = pygame.Rect(r.right - 38, r.y + 3, 38, 20)

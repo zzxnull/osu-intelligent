@@ -28,7 +28,7 @@ DEFAULTS = {
     "agent_config": "agents/configs/default.json",
     "reward_config": "rewards/relax.json",
     "simulation_rate": 60,
-    "total_timesteps": 500000,
+    "total_timesteps": 3000000,
     "checkpoint_frequency": 100000,
     "seed": 42,
     "n_envs": 4,
@@ -69,7 +69,7 @@ DEFAULTS = {
     "snapshots": {"auto_every": 100000, "keep_last": 5},   # steps, 0 = off
     "train": {"lr_decay": True},
     "curriculum": {                       # auto-raise the star cap
-        "enabled": False, "threshold": 90.0, "step": 0.3, "cap": 6.0,
+        "enabled": False, "threshold": 88.0, "step": 0.3, "cap": 6.0,
         "max_ghost": 99.0,
     },
     "eval": {

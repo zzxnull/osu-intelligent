@@ -45,6 +45,12 @@ class StudioCallback(BaseCallback):
         self.base_lr = self.values["ppo.learning_rate"]
 
         self.ctl_offset = 0
+        prev = store.read_json(self.run / "status.json", {}) or {}
+        # Parameter edits are replayed on every start (they rebuild your settings);
+        # COMMANDS (stop / pause / snapshot) from an earlier session are not.
+        self.cmd_floor = float(prev.get("updated", 0.0)) if prev.get("state") != "starting" else float(prev.get("prev_updated", 0.0))
+        self.applied_wall = 0.0     # newest control record applied (UI shows queued edits until then)
+        self.cur_eps = []           # training accuracies since the last curriculum raise
         self.done_ids = set()
         self.stop_requested = False
         self.paused = False
@@ -56,6 +62,9 @@ class StudioCallback(BaseCallback):
         self.last_snap_step = start_steps
         self.rollouts = 0
         self.best_score = -1e9
+        best = store.read_json(self.run / "snapshots" / "best" / "meta.json", {}) or {}
+        if (best.get("eval") or {}).get("score") is not None:
+            self.best_score = best["eval"]["score"]
         self.last_eval = None
         self.last_train = None
 
@@ -71,7 +80,7 @@ class StudioCallback(BaseCallback):
     def write_status(self, state):
         store.write_json(self.run / "status.json", {
             "state": state, "timesteps": int(self.num_timesteps), "target": self.target,
-            "updated": time.time(), "values": self.values,
+            "updated": time.time(), "values": self.values, "applied_wall": self.applied_wall,
             "last_eval": self.last_eval, "last_train": self.last_train,
             "snapshots": len(list((self.run / "snapshots").glob("*/meta.json"))),
         })
@@ -103,6 +112,10 @@ class StudioCallback(BaseCallback):
             node[param.parts[-1]] = value
             store.write_json(path, agent)
         elif key.startswith("maps.autoplay."):
+            problem = self.autoplay_problem(key, value)
+            if problem:
+                self.event("error", message=problem)
+                return
             self.vec.env_method("set_autoplay", {key.split(".")[-1]: value})
             self.pool.update_autoplay({key.split(".")[-1]: value})
         elif key == "env.episode_seconds":
@@ -127,15 +140,31 @@ class StudioCallback(BaseCallback):
         self.values[key] = value
         self.event("param", key=key, old=old, new=value)
 
+    def autoplay_problem(self, key, value):
+        """Reject edits that would leave the map sampler with nothing to play."""
+        v = {k.split(".")[-1]: x for k, x in self.values.items() if k.startswith("maps.autoplay.")}
+        v[key.split(".")[-1]] = value
+        if v["min_difficulty"] > v["max_difficulty"]:
+            return f"Rejected: min stars {v['min_difficulty']} is above max stars {v['max_difficulty']}"
+        if v["min_speed"] > v["max_speed"]:
+            return f"Rejected: min speed {v['min_speed']} is above max speed {v['max_speed']}"
+        if not (v["allow_ez"] or v["allow_nm"] or v["allow_hr"]):
+            return "Rejected: at least one of EZ / NM / HR must stay allowed"
+        if not self.pool.feasible({k: x for k, x in v.items()}):
+            self.event("warning", message="No map reaches that star range with these mods and speeds: "
+                                          "the closest maps will be used. Widen the range or raise the speed.")
+        return None
+
     def poll_control(self):
         records, self.ctl_offset = store.read_lines(self.run / "control.jsonl", self.ctl_offset)
         for rec in records:
             if rec.get("id") in self.done_ids:
                 continue
             self.done_ids.add(rec.get("id"))
+            self.applied_wall = max(self.applied_wall, rec.get("wall", 0.0))
             if rec["type"] == "set":
                 self.apply(rec["key"], rec["value"])
-            elif rec["type"] == "cmd":
+            elif rec["type"] == "cmd" and rec.get("wall", 0.0) > self.cmd_floor:
                 self.handle_command(rec)
 
     def handle_command(self, rec):
@@ -193,13 +222,27 @@ class StudioCallback(BaseCallback):
             self.model.save(str(self.run / "best_model"))
             self.snapshot("best so far", f"held-out accuracy {acc:.1f}%", "best")
 
-        if self.values["curriculum.enabled"] and acc >= self.values["curriculum.threshold"]:
-            current = self.values["maps.autoplay.max_difficulty"]
-            new = min(round(current + self.values["curriculum.step"], 2),
-                      self.values["curriculum.cap"])
-            if new > current:
-                self.apply("maps.autoplay.max_difficulty", new)
-                self.event("curriculum", message=f"star cap {current} -> {new}")
+    def curriculum_step(self):
+        """Raise the star cap when the agent is good at the CURRENT difficulty:
+        mean training accuracy of the last >= 40 episodes since the previous
+        raise. The minimum follows at half speed so easy maps fade out slowly."""
+        if not self.values["curriculum.enabled"] or len(self.cur_eps) < 40:
+            return
+        recent = float(np.mean(self.cur_eps))
+        if recent < self.values["curriculum.threshold"]:
+            return
+        cap, step = self.values["curriculum.cap"], self.values["curriculum.step"]
+        old_max = self.values["maps.autoplay.max_difficulty"]
+        new_max = min(round(old_max + step, 2), cap)
+        if new_max <= old_max:
+            return
+        old_min = self.values["maps.autoplay.min_difficulty"]
+        new_min = max(old_min, min(round(old_min + step / 2, 2), new_max - 1.0))
+        self.apply("maps.autoplay.max_difficulty", new_max)
+        if new_min != old_min:
+            self.apply("maps.autoplay.min_difficulty", new_min)
+        self.cur_eps = []
+        self.event("curriculum", message=f"train accuracy {recent:.1f}%: stars {old_min}-{old_max} -> {new_min}-{new_max}")
 
     # ------------------------------------------------------------ SB3 hooks
     def _on_training_start(self):
@@ -211,6 +254,7 @@ class StudioCallback(BaseCallback):
             episode = info.get("episode")
             if episode is not None:
                 self.eps.append((episode, info.get("breakdown_episode", {})))
+                self.cur_eps.append(episode["accuracy"])
         return not self.stop_requested and self.num_timesteps < self.target
 
     def _on_rollout_end(self):
@@ -258,12 +302,23 @@ class StudioCallback(BaseCallback):
             self.last_snap_step = self.num_timesteps
             self.snapshot(reason="auto")
 
+        self.curriculum_step()
+
         freq = int(self.values["eval.frequency"])
         if freq > 0 and self.num_timesteps - self.last_eval_step >= freq:
             self.last_eval_step = self.num_timesteps
             self.evaluate()
 
         self.write_status("running")
+
+
+def newest_checkpoint(run_dir):
+    """The most recent weights this run saved itself (final model, live
+    policy or a snapshot), so Start on a stopped / crashed run continues it."""
+    candidates = [run_dir / "final_model.zip", run_dir / "live_policy.zip"]
+    candidates += [Path(m["path"]) for m in store.list_snapshots(run_dir) if m.get("reason") != "best"]
+    candidates = [c for c in candidates if c.is_file()]
+    return max(candidates, key=lambda c: c.stat().st_mtime) if candidates else None
 
 
 def main():
@@ -273,7 +328,10 @@ def main():
     if not run_dir.is_absolute():
         run_dir = AI_DIR / run_dir
 
-    store.write_json(run_dir / "status.json", {"state": "starting", "timesteps": 0, "updated": time.time()})
+    old = store.read_json(run_dir / "status.json", {}) or {}
+    store.write_json(run_dir / "status.json", {"state": "starting", "timesteps": old.get("timesteps", 0),
+                                               "updated": time.time(),
+                                               "prev_updated": old.get("updated", 0.0) if old.get("state") != "starting" else old.get("prev_updated", 0.0)})
 
     cfg = store.run_cfg(run_dir)
     pool = build_pool(cfg)
@@ -290,6 +348,10 @@ def main():
 
     model, resumed = None, False
     start = cfg.get("start_from")
+    own = newest_checkpoint(run_dir)
+    if own:
+        print(f"Continuing this run from {own.name}")
+        start = str(own)
     if start:
         try:
             model = PPO.load(start, env=vec, device="cpu")

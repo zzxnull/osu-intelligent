@@ -138,6 +138,7 @@ class MapPool:
         self.autoplay = autoplay
         self.playlist_specs = playlist_specs      # None unless source=playlist
         self.eval_mods = eval_mods
+        self.fallbacks = 0          # draws that had to use the closest map
 
         self._eligible = [
             f for f in train_files
@@ -235,20 +236,40 @@ class MapPool:
             raise ValueError("MapPool: all of allow_ez/nm/hr are false.")
 
         # Same roll as osupy's start_autoplay_map(), rejection-sampled on the
-        # FINAL star rating (speed + mods applied).
+        # FINAL star rating (speed + mods applied). If nothing lands inside the
+        # range, use the closest map instead of crashing the trainer.
+        best = None
         for _ in range(300):
             mf = self._eligible[int(rng.integers(len(self._eligible)))]
-            speed = float(rng.uniform(cfg["min_speed"], cfg["max_speed"]))
+            speed = float(rng.uniform(min(cfg["min_speed"], cfg["max_speed"]),
+                                      max(cfg["min_speed"], cfg["max_speed"])))
             mod = mods[int(rng.integers(len(mods)))]
             hidden = int(cfg["allow_hd"] and rng.random() < 0.5)
             stars = get_difficulty(mf.path, speed, DIFFICULTY_MODS[mod], hidden)
             if cfg["min_difficulty"] <= stars <= cfg["max_difficulty"]:
                 return MapSpec(mf, speed, mod, hidden, stars)
+            miss = max(cfg["min_difficulty"] - stars, stars - cfg["max_difficulty"])
+            if best is None or miss < best[0]:
+                best = (miss, MapSpec(mf, speed, mod, hidden, stars))
 
-        raise RuntimeError(
-            "MapPool: 300 draws and none inside the star range "
-            f"{cfg['min_difficulty']}-{cfg['max_difficulty']}."
-        )
+        self.fallbacks += 1
+        return best[1]
+
+    def feasible(self, changes=None, tries=80, seed=0):
+        """Does any map land inside the star range (with `changes` applied)?"""
+        cfg = {**self.autoplay, **(changes or {})}
+        mods = [m for m in ("ez", "nm", "hr") if cfg[f"allow_{m}"]]
+        if not mods or cfg["min_difficulty"] > cfg["max_difficulty"]:
+            return False
+        rng = np.random.default_rng(seed)
+        for _ in range(tries):
+            mf = self._eligible[int(rng.integers(len(self._eligible)))]
+            speed = float(rng.uniform(min(cfg["min_speed"], cfg["max_speed"]),
+                                      max(cfg["min_speed"], cfg["max_speed"])))
+            mod = mods[int(rng.integers(len(mods)))]
+            if cfg["min_difficulty"] <= get_difficulty(mf.path, speed, DIFFICULTY_MODS[mod], 0) <= cfg["max_difficulty"]:
+                return True
+        return False
 
     def eval_specs(self):
         """Held-out songs x eval_mods, kept when inside the star range."""
